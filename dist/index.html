@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#161a17" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="麦田公路" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta
+      name="description"
+      content="麦田公路 — 一场沿着一维柏油路展开的浏览器三维漫游。超平坦的麦田、架桥穿隧的雪原、荒漠，以及最稀有的平原。"
+    />
+    <title>麦田公路 · WHEATFIELD</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231d241d'/%3E%3Cpath d='M16 26V8M16 12l-5-4M16 17l5-5M16 21l-6-4M16 14l4-3' stroke='%23d8b160' stroke-width='1.6' fill='none'/%3E%3Cpath d='M5 27h22' stroke='%23d8b160' stroke-width='1' opacity='.5'/%3E%3C/svg%3E" />
+    <script type="module" crossorigin src="/assets/index-CUcVt0kb.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/three-BdtFpG5X.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-D5_nwnM-.css">
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game" aria-label="麦田公路 3D 场景"></canvas>
+      <div id="vignette"></div>
+      <div id="grain"></div>
+      <div id="touchLook" class="touch-look" aria-hidden="true"></div>
+
+      <div id="hud" class="hud is-hidden" aria-live="polite">
+        <header class="hud-top">
+          <div class="brand-small">
+            <span class="brand-mark">W</span>
+            <span class="brand-word">麦田公路<em>WHEATFIELD</em></span>
+          </div>
+          <div class="compass">
+            <canvas id="compassCanvas" width="480" height="58"></canvas>
+            <div class="compass-readout"><span id="headingText">N 000°</span></div>
+          </div>
+          <div class="journey-stats">
+            <div><span class="micro-label">已读路牌</span><strong><span id="signCount">0</span><i>/</i><span id="signTotal">∞</span></strong></div>
+            <div><span class="micro-label">今日里程</span><strong><span id="distance">0.00</span><i>km</i></strong></div>
+          </div>
+        </header>
+
+        <aside id="biomeCard" class="biome-card">
+          <div class="biome-kicker"><span></span><b id="biomeEn">WHEAT FIELDS</b></div>
+          <h1 id="biomeName">麦田</h1>
+          <p id="biomeBlurb">风把金色一路推向天边</p>
+          <div class="biome-footer">
+            <span id="biomeIndex">BIOME 01 / 04</span>
+            <span id="roadBearing">公路南向</span>
+          </div>
+        </aside>
+
+        <aside class="map-panel">
+          <div class="panel-heading">
+            <span>LOCAL SURVEY</span>
+            <span id="mapCoords">N 00° · E 00°</span>
+          </div>
+          <canvas id="minimap" width="440" height="360"></canvas>
+          <div class="map-footer">
+            <span><i class="legend-road"></i>Route 12</span>
+            <span><i class="legend-home"></i>农舍</span>
+            <span><i class="legend-sign"></i>路牌</span>
+            <span><i class="legend-bridge"></i>桥</span>
+            <span><i class="legend-tunnel"></i>隧道</span>
+          </div>
+        </aside>
+
+        <div id="crosshair" class="crosshair"><span></span></div>
+
+        <div id="interactionPrompt" class="interaction is-hidden">
+          <kbd class="only-keyboard">E</kbd><span id="promptText">读一读路牌</span>
+        </div>
+
+        <div class="controls-hint">
+          <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 行走</span>
+          <span><kbd>SHIFT</kbd> 奔跑</span>
+          <span><kbd>SPACE</kbd> 跳过沟渠</span>
+          <span><kbd>M</kbd> 声音</span>
+          <span><kbd>ESC</kbd> 暂停</span>
+        </div>
+
+        <div id="miniToast" class="mini-toast"></div>
+
+        <div id="biomeToast" class="biome-toast">
+          <span class="toast-kicker">ENTERING</span>
+          <strong id="toastName">雪原</strong>
+          <em id="toastEn">SNOWFIELD</em>
+        </div>
+
+        <div id="touchLayer" class="touch-layer">
+        <div id="touchStickZone" class="touch-stick-zone"></div>
+        <div id="touchStick" class="touch-stick"><span id="touchStickKnob" class="touch-stick-knob"></span></div>
+        <div class="touch-buttons">
+          <button id="touchSprint" class="touch-button touch-button--sprint" type="button">跑</button>
+          <button id="touchJump" class="touch-button" type="button">跳</button>
+        </div>
+        <div class="touch-top">
+          <button id="touchSound" class="touch-icon" type="button" aria-label="声音开关">♪</button>
+          <button id="touchPause" class="touch-icon" type="button" aria-label="暂停">❙❙</button>
+        </div>
+      </div>
+
+      <div id="firstHint" class="first-hint">
+          <span class="hint-line"></span>
+          <p>沿着柏油路走。路会经过四种旷野，也会遇见一些没什么用、但值得读一读的句子。<span class="only-touch">拇指推着摇杆走，点路牌就能读。</span></p>
+          <span class="hint-line"></span>
+        </div>
+      </div>
+
+      <section id="startScreen" class="screen start-screen">
+        <div class="start-grain"></div>
+        <div class="start-frame">
+          <div class="start-meta">
+            <span>COUNTY ROAD 12</span>
+            <span id="seedLabel">SEED 19470613</span>
+          </div>
+          <div class="title-lockup">
+            <span class="eyebrow">A SMALL OPEN-WORLD WALK</span>
+            <h1>麦田公路</h1>
+            <div class="title-english">W H E A T F I E L D</div>
+          </div>
+          <p class="start-copy">
+            一条柏油路穿过麦田、荒漠与雪原。<br />
+            麦田平得像桌面，雪原的路从桥上过、从山里穿。<br />
+            平原很少出现。路牌很多，句子大多没什么用。
+          </p>
+          <div class="start-actions">
+            <button id="startButton" class="primary-button" type="button">
+              <span>开始漫游</span><i>→</i>
+            </button>
+            <div class="seed-control">
+              <label for="seedInput">WORLD SEED</label>
+              <div>
+                <input id="seedInput" type="text" inputmode="numeric" maxlength="18" spellcheck="false" />
+                <button id="reseedButton" type="button" title="换一个世界">↻</button>
+              </div>
+            </div>
+          </div>
+          <div class="start-details">
+            <span><b>01</b> 麦田 · WHEAT</span>
+            <span><b>02</b> 荒漠 · DESERT</span>
+            <span><b>03</b> 雪原 · SNOW</span>
+            <span><b>04</b> 平原 · PRAIRIE <i>RARE</i></span>
+          </div>
+          <div class="start-footnote">
+            <span class="only-keyboard">WASD + 鼠标 · 点击画面开始</span>
+            <span class="only-touch">左下摇杆行走 · 拖动画面环顾</span>
+            <span>最好戴耳机 · 没有终点</span>
+          </div>
+        </div>
+        <div class="start-aside">
+          <span>EST. 1947</span>
+          <span>POP. 41</span>
+          <span>ELEV. 1,262 M</span>
+        </div>
+      </section>
+
+      <section id="loader" class="screen loader-screen">
+        <div class="loader-inner">
+          <span class="loader-eyebrow">WHEATFIELD COUNTY</span>
+          <h2>正在铺一条柏油路</h2>
+          <div class="loader-rule"><span id="loaderProgress"></span></div>
+          <p id="loaderLabel">生成公路与地形…</p>
+        </div>
+      </section>
+
+      <section id="pauseScreen" class="screen pause-screen is-hidden">
+        <div class="pause-card">
+          <span class="eyebrow">A MOMENT OFF THE ROAD</span>
+          <h2>旅途暂停</h2>
+          <p>风还在吹。准备好了就继续。</p>
+          <button id="resumeButton" class="primary-button" type="button"><span>继续漫游</span><i>→</i></button>
+          <div class="pause-actions">
+            <button id="pauseReseedButton" type="button">换一个世界</button>
+            <button id="backToTitleButton" type="button">回到封面</button>
+          </div>
+          <div class="pause-stats">
+            <span>里程 <b id="pauseDistance">0.00 km</b></span>
+            <span>路牌 <b id="pauseSigns">0</b></span>
+            <span>当前 <b id="pauseBiome">麦田</b></span>
+          </div>
+        </div>
+      </section>
+
+      <section id="signReader" class="screen reader-screen is-hidden" role="dialog" aria-modal="true">
+        <div class="reader-card">
+          <div class="reader-top"><span>ROADSIDE NOTE</span><span id="readerIndex">NO. 001</span></div>
+          <div class="reader-rule"></div>
+          <p id="readerPhrase">风从麦田来</p>
+          <span id="readerSub">WHEATFIELD COUNTY · ROUTE 12</span>
+          <div class="reader-bottom">
+            <span id="readerStatus">新收录 · 1 / ∞</span>
+            <button id="closeReader" type="button">合上 <kbd class="only-keyboard">E</kbd></button>
+          </div>
+        </div>
+      </section>
+
+      <div id="rotateNotice" class="rotate-notice">
+        <span>横置屏幕，再把路走长一点。</span>
+      </div>
+    </div>
+  </body>
+</html>
