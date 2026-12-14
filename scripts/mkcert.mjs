@@ -20,7 +20,9 @@ const outDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 
 const certPath = path.join(outDir, 'cert.pem');
 const keyPath = path.join(outDir, 'key.pem');
 
-const extra = process.argv.slice(2);
+// Flags are not addresses: `--force` used to end up in the subjectAltName list
+// and made openssl fail with "bad ip address".
+const extra = process.argv.slice(2).filter((arg) => !arg.startsWith('-'));
 const addresses = new Set(['127.0.0.1', '::1']);
 for (const list of Object.values(networkInterfaces())) {
   for (const net of list ?? []) {
