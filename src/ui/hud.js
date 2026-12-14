@@ -36,6 +36,12 @@ export class Hud {
     this.onReaderClose = null;
     this.lastSign = null;
     this.spanKey = null;
+    this.tpOpen = false;
+    this.tpList = [];
+    this.tpIndex = 0;
+    this.tpAnswer = null;
+    this.tpAskTicker = null;
+    this.onTeleportPick = null;
     // The HUD is redrawn every frame; remember the last strings written to the
     // live read-outs so unchanged text does not dirty the layout each frame.
     this.lastHeadingText = '';
@@ -69,6 +75,12 @@ export class Hud {
     if (this.seedLabel) this.seedLabel.textContent = `SEED ${seed}`;
     if (this.seedInput) this.seedInput.value = String(seed);
     this.$('signCount').textContent = String(this.readSet.size);
+  }
+
+  /** The teleport card's two buttons; the same actions have keyboard paths. */
+  bindTeleportControls() {
+    this.$('tpAccept')?.addEventListener('click', () => this.answerTeleport(true));
+    this.$('tpDecline')?.addEventListener('click', () => this.answerTeleport(false));
   }
 
   bindStartControls({ onStart, onReseed, onSwitchAccount, onSignOut }) {
@@ -248,6 +260,104 @@ export class Hud {
     bar.style.transform = `scaleX(${Math.max(0.001, level).toFixed(3)})`;
     bar.classList.toggle('is-low', level < 0.18);
     this.$('fuelText').textContent = `${Math.round(level * 100)}%`;
+  }
+
+  // ------------------------------------------------------------ teleporting
+
+  /** Opens the picker on a roster of {id, name, distance}. */
+  openTeleportPicker(list, selectedIndex = 0) {
+    this.tpList = list;
+    this.tpIndex = list.length ? Math.min(selectedIndex, list.length - 1) : 0;
+    this.tpOpen = true;
+    this.renderTeleportPicker();
+    this.$('teleportPicker').classList.remove('is-hidden');
+    this.$('teleportPicker').setAttribute('aria-hidden', 'false');
+  }
+
+  closeTeleportPicker() {
+    this.tpOpen = false;
+    this.$('teleportPicker').classList.add('is-hidden');
+    this.$('teleportPicker').setAttribute('aria-hidden', 'true');
+  }
+
+  renderTeleportPicker() {
+    const listNode = this.$('tpList');
+    if (!listNode) return;
+    const list = this.tpList ?? [];
+    listNode.innerHTML = '';
+    list.forEach((entry, index) => {
+      const item = document.createElement('li');
+      item.className = index === this.tpIndex ? 'is-selected' : '';
+      const label = document.createElement('span');
+      label.textContent = entry.name;
+      const distance = document.createElement('span');
+      distance.className = 'tp-distance';
+      distance.textContent = entry.distance >= 1
+        ? `${entry.distance >= 1000 ? `${(entry.distance / 1000).toFixed(1)} km` : `${Math.round(entry.distance)} m`}`
+        : '';
+      item.append(label, distance);
+      item.addEventListener('click', () => {
+        this.tpIndex = index;
+        this.renderTeleportPicker();
+        this.onTeleportPick?.(entry);
+      });
+      listNode.append(item);
+    });
+    this.$('tpEmpty').classList.toggle('is-hidden', list.length > 0);
+    this.$('tpCount').textContent = `${list.length} 位`;
+  }
+
+  /** Moves the highlight; returns the entry now under it. */
+  moveTeleportSelection(delta) {
+    const list = this.tpList ?? [];
+    if (!list.length) return null;
+    this.tpIndex = (this.tpIndex + delta + list.length) % list.length;
+    this.renderTeleportPicker();
+    return list[this.tpIndex];
+  }
+
+  selectedTeleportTarget() {
+    return (this.tpList ?? [])[this.tpIndex] ?? null;
+  }
+
+  get teleportPickerOpen() {
+    return Boolean(this.tpOpen);
+  }
+
+  /**
+   * Somebody asked to come here. `onAnswer(true|false)` is called by the keys
+   * or the buttons; the card also fades itself out when the request expires.
+   */
+  showTeleportRequest({ name, seconds = 30 }, onAnswer) {
+    this.tpAnswer = onAnswer;
+    this.$('tpAskName').textContent = name ?? '某人';
+    this.$('teleportAsk').classList.remove('is-hidden');
+    clearInterval(this.tpAskTicker);
+    let left = seconds;
+    const tick = () => {
+      this.$('tpAskTimer').textContent = left > 0 ? `${left} 秒后自动拒绝` : '';
+      if (left <= 0) clearInterval(this.tpAskTicker);
+      left -= 1;
+    };
+    tick();
+    this.tpAskTicker = setInterval(tick, 1000);
+  }
+
+  hideTeleportRequest() {
+    clearInterval(this.tpAskTicker);
+    this.tpAskTicker = null;
+    this.$('teleportAsk').classList.add('is-hidden');
+    this.tpAnswer = null;
+  }
+
+  answerTeleport(accept) {
+    const callback = this.tpAnswer;
+    this.hideTeleportRequest();
+    callback?.(Boolean(accept));
+  }
+
+  get teleportRequestOpen() {
+    return Boolean(this.tpAnswer);
   }
 
   setPrompt(text) {

@@ -109,6 +109,7 @@ export class RemotePlayers {
     group.position.set(player.x, player.y, player.z);
     this.scene.add(group);
     const entry = {
+      name: player.name,
       group,
       figure,
       car,
@@ -119,6 +120,23 @@ export class RemotePlayers {
     };
     this.players.set(player.id, entry);
     return entry;
+  }
+
+  /**
+   * Who is around, in a stable order, for the teleport picker: connection id,
+   * display name, and how far away they are (nearer first, because the people
+   * you can see are the ones you want to ask).
+   */
+  list(origin = null) {
+    const out = [];
+    for (const [id, entry] of this.players) {
+      const name = entry.name ?? '漫游者';
+      const dx = origin ? entry.group.position.x - origin.x : 0;
+      const dz = origin ? entry.group.position.z - origin.z : 0;
+      out.push({ id, name, distance: Math.hypot(dx, dz) });
+    }
+    out.sort((a, b) => a.distance - b.distance || a.id - b.id);
+    return out;
   }
 
   remove(id) {

@@ -473,6 +473,39 @@ function broadcastToViewers(room, subject, message) {
 
 const AUTOSAVE_MS = 30000;
 
+// Teleport requests. A walker may ask to be brought to somebody else; the
+// somebody else has to agree, because being teleported onto is a change to
+// their game too. The numbers keep one person from pestering the county: one
+// request per requester, a few seconds between asks, and a request that nobody
+// answers simply expires.
+const TELEPORT_COOLDOWN_MS = 5000;
+const TELEPORT_TIMEOUT_MS = 30000;
+const TELEPORT_MAX_PENDING = 3;
+
+/** A peer that is in a room, still connected, and is not `except`. */
+function peerInRoom(room, id, except = null) {
+  if (!room || id === undefined || id === null) return null;
+  const wanted = Number(id);
+  if (!Number.isFinite(wanted)) return null;
+  for (const peer of room.peers) {
+    if (peer.id !== wanted || peer.closed || peer === except) continue;
+    return peer;
+  }
+  return null;
+}
+
+/** Drops a pending request from `requester`, in both directions. */
+function clearTeleport(requester) {
+  if (!requester) return;
+  if (requester.askTimer) clearTimeout(requester.askTimer);
+  requester.askTimer = null;
+  const target = requester.askTo === null || requester.askTo === undefined
+    ? null
+    : peerInRoom(requester.room, requester.askTo);
+  requester.askTo = null;
+  target?.pendingFrom?.delete(requester.id);
+}
+
 function tick(room) {
   if (!room.peers.size) {
     clearInterval(room.timer);
@@ -540,6 +573,57 @@ function attach(peer, account, ip) {
       peer.car = message.car ? 1 : 0;
       return;
     }
+    // ---------------------------------------------------------- teleporting
+    // "May I come to you?" The requester learns the target's position only if
+    // the target agrees, and only the position at the moment of agreeing —
+    // nothing is streamed and nothing is remembered.
+    if (message.t === 'tp-ask' && peer.room) {
+      const target = peerInRoom(peer.room, message.to, peer);
+      const refuse = (reason) =>
+        peer.send({ t: 'tp-answer', accept: false, reason, to: Number(message.to) || null });
+      if (Number(message.to) === peer.id) return refuse('self');
+      if (!target) return refuse('gone');
+      // Two people on one address cannot see each other at all, so a teleport
+      // between them would be a way around that rule.
+      if (sameNetwork(peer.ip, target.ip)) return refuse('same-network');
+      if (Date.now() - (peer.lastAskAt ?? 0) < TELEPORT_COOLDOWN_MS) return refuse('wait');
+      if ((target.pendingFrom?.size ?? 0) >= TELEPORT_MAX_PENDING) return refuse('busy');
+
+      // Asking someone else replaces the previous request: one outstanding ask
+      // per walker, so nobody can queue up a fleet of invitations.
+      clearTeleport(peer);
+      peer.lastAskAt = Date.now();
+      peer.askTo = target.id;
+      peer.askTimer = setTimeout(() => {
+        peer.askTo = null;
+        peer.askTimer = null;
+        target.pendingFrom?.delete(peer.id);
+        peer.send({ t: 'tp-answer', accept: false, reason: 'timeout', to: target.id });
+      }, TELEPORT_TIMEOUT_MS);
+      target.pendingFrom ??= new Set();
+      target.pendingFrom.add(peer.id);
+      target.send({ t: 'tp-request', from: peer.id, name: peer.user.name });
+      return;
+    }
+
+    if (message.t === 'tp-reply' && peer.room) {
+      const requester = peerInRoom(peer.room, message.to, peer);
+      if (!requester) return;
+      // A reply only counts if that person is actually waiting on this peer.
+      if (requester.askTo !== peer.id) return;
+      clearTeleport(requester);
+      const accept = message.accept === true;
+      requester.send({
+        t: 'tp-answer',
+        from: peer.id,
+        name: peer.user.name,
+        accept,
+        // Where the target stands right now. Sent once, and only on a yes.
+        ...(accept ? { x: peer.x ?? 0, y: peer.y ?? 0, z: peer.z ?? 0, yaw: peer.yaw ?? 0 } : {}),
+      });
+      return;
+    }
+
     if (message.t === 'ping') peer.send({ t: 'pong', at: message.at ?? 0 });
   };
   peer.onClose = () => leave(peer);
@@ -571,6 +655,21 @@ function leave(peer) {
   // Save before the peer leaves the room: after this point the position it
   // was reporting has nowhere to live.
   remember(peer);
+  // A pending teleport dies with the connection that asked for it, and the
+  // person who was being asked is told so the prompt does not stay on screen.
+  const waiting = peer.askTo;
+  if (waiting !== null && waiting !== undefined) {
+    const target = peerInRoom(room, waiting);
+    target?.send({ t: 'tp-cancel', from: peer.id, reason: 'left' });
+  }
+  clearTeleport(peer);
+  for (const requesterId of peer.pendingFrom ?? []) {
+    const requester = peerInRoom(room, requesterId);
+    if (!requester) continue;
+    clearTeleport(requester);
+    requester.send({ t: 'tp-cancel', from: peer.id, reason: 'left' });
+  }
+  peer.pendingFrom?.clear();
   room.peers.delete(peer);
   peer.room = null;
   broadcastToViewers(room, peer, { t: 'leave', id: peer.id });

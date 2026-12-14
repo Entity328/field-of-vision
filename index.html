@@ -110,10 +110,36 @@
           <kbd class="only-keyboard">E</kbd><span id="promptText">读一读路牌</span>
         </div>
 
+        <!-- Teleporting. Both cards are keyboard-driven: the pointer is locked
+             while walking, so Enter/Tab and Y/N have to do the work. -->
+        <aside id="teleportPicker" class="tp-picker is-hidden" aria-hidden="true">
+          <div class="tp-head">
+            <span>REQUEST A RIDE</span>
+            <span id="tpCount">0 位</span>
+          </div>
+          <ul id="tpList" class="tp-list"></ul>
+          <p id="tpEmpty" class="tp-empty">这附近没有别的人。</p>
+          <div class="tp-foot">
+            <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+            <span><kbd>ENTER</kbd> 申请</span>
+            <span><kbd>T</kbd> 关闭</span>
+          </div>
+        </aside>
+
+        <div id="teleportAsk" class="tp-ask is-hidden" role="dialog" aria-live="assertive">
+          <p><strong id="tpAskName">某人</strong> 请求传送到你这里</p>
+          <div class="tp-ask-actions">
+            <button id="tpAccept" type="button" class="tp-yes"><kbd>Y</kbd> 同意</button>
+            <button id="tpDecline" type="button" class="tp-no"><kbd>N</kbd> 拒绝</button>
+          </div>
+          <span id="tpAskTimer" class="tp-ask-timer"></span>
+        </div>
+
         <div class="controls-hint">
           <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 行走 / 驾驶</span>
           <span><kbd>SHIFT</kbd> 奔跑</span>
           <span><kbd>SPACE</kbd> 跳过沟渠</span>
+          <span><kbd>T</kbd> 传送</span>
           <span><kbd>M</kbd> 声音</span>
           <span><kbd>ESC</kbd> 暂停</span>
         </div>

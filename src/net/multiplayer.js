@@ -4,11 +4,14 @@
 const SEND_HZ = 8;
 
 export class Multiplayer {
-  constructor({ seed, onRoster, onStatus, onLatency }) {
+  constructor({ seed, onRoster, onStatus, onLatency, onTeleportRequest, onTeleportAnswer, onTeleportCancel }) {
     this.seed = String(seed);
     this.onRoster = onRoster;
     this.onStatus = onStatus;
     this.onLatency = onLatency;
+    this.onTeleportRequest = onTeleportRequest;
+    this.onTeleportAnswer = onTeleportAnswer;
+    this.onTeleportCancel = onTeleportCancel;
     this.latency = null;
     this.pingTimer = null;
     this.socket = null;
@@ -57,6 +60,21 @@ export class Multiplayer {
           selfAccount: this.selfAccount,
           selfIp: this.selfIp,
         });
+      } else if (message.t === 'tp-request') {
+        this.onTeleportRequest?.({ from: message.from, name: message.name });
+      } else if (message.t === 'tp-answer') {
+        this.onTeleportAnswer?.({
+          from: message.from,
+          name: message.name,
+          accept: message.accept === true,
+          reason: message.reason ?? null,
+          x: message.x,
+          y: message.y,
+          z: message.z,
+          yaw: message.yaw,
+        });
+      } else if (message.t === 'tp-cancel') {
+        this.onTeleportCancel?.({ from: message.from, reason: message.reason ?? null });
       } else if (message.t === 'leave') {
         this.onRoster?.(null, { leaveId: message.id });
       } else if (message.t === 'pong') {
@@ -97,6 +115,20 @@ export class Multiplayer {
   ping() {
     if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
     this.socket.send(JSON.stringify({ t: 'ping', at: Date.now() }));
+  }
+
+  /** "May I come to you?" The other walker decides. */
+  askTeleport(id) {
+    if (!this.ready || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.socket.send(JSON.stringify({ t: 'tp-ask', to: id }));
+    return true;
+  }
+
+  /** Answering somebody who asked to come to us. */
+  answerTeleport(id, accept) {
+    if (!this.ready || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.socket.send(JSON.stringify({ t: 'tp-reply', to: id, accept: Boolean(accept) }));
+    return true;
   }
 
   sendPosition(x, y, z, yaw, car) {

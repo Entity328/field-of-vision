@@ -17,7 +17,8 @@
     "iptest": "node scripts/iptest.mjs",
     "proxytest": "node scripts/proxytest.mjs",
     "push": "node scripts/push-github.mjs",
-    "push:dry": "node scripts/push-github.mjs --dry-run"
+    "push:dry": "node scripts/push-github.mjs --dry-run",
+    "teleporttest": "node scripts/teleporttest.mjs"
   },
   "devDependencies": {
     "playwright": "^1.65.1",

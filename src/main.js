@@ -255,6 +255,27 @@ function attachSession() {
       if (status !== 'online') hud.setPing(null);
     },
     onLatency: (ms) => hud.setPing(ms),
+    onTeleportRequest: ({ from, name }) => {
+      // Only one card at a time: a second request replaces the first, which is
+      // also what the server does with the pending set.
+      hud.hideTeleportRequest();
+      hud.showTeleportRequest({ name }, (accept) => {
+        multiplayer?.answerTeleport(from, accept);
+        hud.flash(accept ? `让 ${name} 过来了` : `拒绝了 ${name}`);
+      });
+    },
+    onTeleportAnswer: ({ name, accept, reason, x, z, yaw }) => {
+      if (accept && Number.isFinite(x) && Number.isFinite(z)) {
+        placePlayerAt(x, z, yaw);
+        hud.flash(`到了 ${name} 那里`);
+        return;
+      }
+      hud.flash(teleportRefusal(name, reason));
+    },
+    onTeleportCancel: ({ name }) => {
+      hud.hideTeleportRequest();
+      hud.flash(`${name ?? '对方'} 取消了请求`);
+    },
   });
   multiplayer.onKicked = () => {
     // The same account opened somewhere else. Stay in the county, but alone.
@@ -272,6 +293,7 @@ function handleLockChange(locked) {
     hud.hidePause();
     return;
   }
+  hud.closeTeleportPicker();
   if (reading || !started) return;
   paused = true;
   player.keys.clear();
@@ -299,11 +321,16 @@ function handleLockChange(locked) {
  * of accounts, or coming back from the door — where the county is already built
  * and only the body has to move.
  */
-function restoreWalk() {
-  const resume = resumePoint();
-  if (!resume || !player) return false;
-  const x = resume.x;
-  const z = resume.z;
+/**
+ * Puts the walker down at a specific place, standing on the ground there.
+ *
+ * The ground height is recomputed from the seed rather than taken from the
+ * caller: the world is deterministic, and a position that came from the network
+ * should not be trusted to say how high the ground is.
+ */
+function placePlayerAt(x, z, yaw = null) {
+  if (!player || !world) return false;
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
   player.position.set(x, player.position.y, z);
   player.feetY = world.surfaceHeight(x, z);
   player.position.y = player.feetY + PLAYER_EYE;
@@ -312,11 +339,17 @@ function restoreWalk() {
   player.eyeTarget = null;
   player.velocity.set(0, 0, 0);
   player.onGround = true;
-  if (Number.isFinite(resume.yaw)) player.yaw = resume.yaw;
+  if (Number.isFinite(yaw)) player.yaw = yaw;
   world.update(x, z);
   player.camera.position.set(x, player.position.y, z);
   player.camera.rotation.set(player.pitch, player.yaw, 0);
   return true;
+}
+
+function restoreWalk() {
+  const resume = resumePoint();
+  if (!resume) return false;
+  return placePlayerAt(resume.x, resume.z, resume.yaw);
 }
 
 function answerDoor(user) {
@@ -350,6 +383,61 @@ async function leaveAccount({ switching }) {
   }
 }
 
+/**
+ * Keys for the teleport cards. They are handled down here rather than in the
+ * Player because the walker's key handler ignores everything until the pointer
+ * is locked, and these have to work while it is.
+ */
+function bindTeleportKeys() {
+  window.addEventListener('keydown', (event) => {
+    if (!started || paused || reading) return;
+    if (event.repeat) return;
+
+    // An incoming request takes the Y/N keys first.
+    if (hud.teleportRequestOpen) {
+      if (event.code === 'KeyY') {
+        event.preventDefault();
+        hud.answerTeleport(true);
+        return;
+      }
+      if (event.code === 'KeyN' || event.code === 'Escape') {
+        event.preventDefault();
+        hud.answerTeleport(false);
+        return;
+      }
+    }
+
+    if (event.code === 'KeyT') {
+      event.preventDefault();
+      toggleTeleportPicker();
+      return;
+    }
+    if (!hud.teleportPickerOpen) return;
+    if (event.code === 'ArrowUp' || event.code === 'KeyW') {
+      event.preventDefault();
+      hud.moveTeleportSelection(-1);
+    } else if (event.code === 'ArrowDown' || event.code === 'KeyS') {
+      event.preventDefault();
+      hud.moveTeleportSelection(1);
+    } else if (event.code === 'Enter' || event.code === 'NumpadEnter') {
+      event.preventDefault();
+      requestTeleportToSelection();
+    } else if (event.code === 'Escape') {
+      event.preventDefault();
+      hud.closeTeleportPicker();
+    }
+  });
+
+  // Clicking a row asks immediately; the buttons on the request card answer.
+  hud.onTeleportPick = (entry) => {
+    if (multiplayer?.askTeleport(entry.id)) {
+      hud.closeTeleportPicker();
+      hud.flash(`已请求传送到 ${entry.name}`);
+    }
+  };
+  hud.bindTeleportControls();
+}
+
 function beginPlay() {
   if (!player) return;
   if (multiplayer && !multiplayer.socket) multiplayer.connect();
@@ -366,6 +454,50 @@ function beginPlay() {
   // iOS only unlocks audio inside a real user gesture; this click is it.
   ambience.start().catch(() => {});
   player.requestLock();
+}
+
+/**
+ * Why a teleport did not happen, in words a walker can read. The server's
+ * reasons are terse codes; the card should not show `same-network`.
+ */
+function teleportRefusal(name, reason) {
+  switch (reason) {
+    case 'self': return '不能传送到自己';
+    case 'gone': return '对方已经不在了';
+    case 'wait': return '刚申请过，缓一缓再试';
+    case 'busy': return '对方正在处理别的请求';
+    case 'same-network': return '同一个网络的人互相看不见，也不能传送';
+    case 'timeout': return `${name ?? '对方'} 没有回应`;
+    default: return `${name ?? '对方'} 没有同意`;
+  }
+}
+
+function openTeleportPicker() {
+  if (!multiplayer || !started || paused || reading) return;
+  const people = remotePlayers?.list(player.position) ?? [];
+  hud.openTeleportPicker(people, 0);
+}
+
+function toggleTeleportPicker() {
+  if (hud.teleportPickerOpen) {
+    hud.closeTeleportPicker();
+    return;
+  }
+  openTeleportPicker();
+}
+
+/** Enter in the picker: ask the highlighted walker to let us come over. */
+function requestTeleportToSelection() {
+  const target = hud.selectedTeleportTarget();
+  if (!target) {
+    hud.closeTeleportPicker();
+    hud.flash('附近没有别人');
+    return;
+  }
+  if (multiplayer?.askTeleport(target.id)) {
+    hud.closeTeleportPicker();
+    hud.flash(`已请求传送到 ${target.name}`);
+  }
 }
 
 function toggleSound() {
@@ -414,6 +546,7 @@ function reseed(value) {
 }
 
 async function boot() {
+  bindTeleportKeys();
   hud.bindStartControls({
     onStart: beginPlay,
     onReseed: reseed,

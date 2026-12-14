@@ -2072,3 +2072,158 @@ kbd {
 .auth-last.is-visible {
   opacity: 1;
 }
+
+/* ------------------------------------------------------------- teleporting */
+/* The pointer is locked while walking, so both cards are meant to be driven
+   from the keyboard; the buttons exist for the touch build and for anybody who
+   has already released the mouse. */
+.tp-picker {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(320px, calc(100vw - 48px));
+  padding: 14px 16px 12px;
+  border: 1px solid var(--line-strong);
+  background: rgba(12, 17, 14, 0.9);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  transition: opacity 0.16s ease, visibility 0.16s;
+}
+
+.tp-picker.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.tp-head {
+  display: flex;
+  justify-content: space-between;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--line);
+  font-size: 7.5px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  color: var(--paper-faint);
+}
+
+.tp-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  max-height: 232px;
+  overflow-y: auto;
+}
+
+.tp-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 8px;
+  font-size: 12px;
+  color: var(--paper);
+  cursor: pointer;
+  border-left: 2px solid transparent;
+}
+
+.tp-list li.is-selected {
+  border-left-color: var(--accent);
+  background: rgba(var(--accent-rgb), 0.12);
+}
+
+.tp-list .tp-distance {
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: var(--paper-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.tp-empty {
+  margin: 12px 2px 4px;
+  font-size: 11px;
+  color: var(--paper-faint);
+}
+
+.tp-empty.is-hidden {
+  display: none;
+}
+
+.tp-foot {
+  display: flex;
+  gap: 12px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  color: var(--paper-faint);
+}
+
+.tp-ask {
+  position: absolute;
+  left: 50%;
+  bottom: 196px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  padding: 14px 20px 12px;
+  border: 1px solid rgba(var(--accent-rgb), 0.5);
+  background: rgba(14, 19, 15, 0.92);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.4);
+  font-size: 12px;
+  color: var(--paper);
+  transition: opacity 0.18s ease, visibility 0.18s;
+}
+
+.tp-ask.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.tp-ask strong {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.tp-ask-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.tp-ask-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--paper);
+  font-family: inherit;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+}
+
+.tp-ask-actions .tp-yes {
+  border-color: rgba(var(--accent-rgb), 0.7);
+  color: var(--accent);
+}
+
+.tp-ask-actions button:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.tp-ask-timer {
+  font-size: 8px;
+  letter-spacing: 0.12em;
+  color: var(--paper-faint);
+  font-variant-numeric: tabular-nums;
+}
