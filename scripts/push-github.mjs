@@ -193,7 +193,9 @@ async function push() {
 
   console.log(`\n✓ 已推送到 ${OWNER}/${REPO}@${BRANCH} — ${commit.sha.slice(0, 7)}`);
   if (rewrite) {
-    console.log('  历史已重写：旧提交不再可达，GitHub 会在其后的垃圾回收中清除（若需立即清除敏感数据，需联系 GitHub 支持）。');
+    console.log('  历史已重写：分支上再也看不到旧提交。');
+    console.log('  但注意：旧提交的对象仍可按 SHA 直接读取，直到 GitHub 运行垃圾回收——');
+    console.log('  对私钥这类敏感数据，唯一可靠的做法是联系 GitHub Support 清除，并立即更换密钥。');
   }
 }
 
