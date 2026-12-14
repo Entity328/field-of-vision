@@ -66,9 +66,10 @@ const skyFragment = `
     float sunDot = max(dot(dir, normalize(sunDirection)), 0.0);
     float sunDisk = pow(sunDot, 920.0);
     float sunGlow = pow(sunDot, 14.0);
-    // An overcast lid hides the disc but keeps a little of the glow.
+    // An overcast lid hides the disc but keeps a trace of the glow: a grey sky
+    // over snow still has a brighter patch where the sun is, just no sun.
     color += sunColor * sunDisk * 1.6 * sunVisibility;
-    color += sunColor * sunGlow * 0.17 * mix(0.35, 1.0, sunVisibility);
+    color += sunColor * sunGlow * 0.17 * mix(0.12, 1.0, sunVisibility);
     float haze = pow(1.0 - height, 7.0);
     color = mix(color, horizonColor, haze * 0.2);
     gl_FragColor = vec4(color, 1.0);
@@ -355,7 +356,13 @@ export class Environment {
       this.groundColor.g += preset.ground.g * amount;
       this.groundColor.b += preset.ground.b * amount;
     }
-    this.skyUniforms.sunVisibility.value = 1 - w.snow * 0.9;
+    // Snow is one flat overcast lid, so the disc has to go entirely: a sun at
+    // 10% is still a sun, and over a white field anything bright above it reads
+    // as a hole in the cloud. The curve matches the one that already fades the
+    // clouds out (smoothstep 0.25..0.7 of the snow weight), so the disc
+    // disappears exactly when the overcast arrives.
+    const overcast = smoothstep(0.25, 0.7, w.snow);
+    this.skyUniforms.sunVisibility.value = (1 - w.snow * 0.9) * (1 - overcast);
     this.scene.fog.color.copy(this.fogColor);
     // A touch more haze than the old 180 m-wide county needed: the county now
     // runs to the horizon, and the far tiles should dissolve before their edge.
