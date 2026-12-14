@@ -1,0 +1,691 @@
+// 麦田公路 — a static game plus the two things a static page cannot do by
+// itself: accounts and a shared world. One process, no dependencies beyond the
+// Node runtime (SQLite and the WebSocket handshake are both built in).
+import { createServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
+import { createReadStream, readFileSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { hashPassword, verifyPassword, newSessionToken, digestToken, validateName, validatePassword } from './auth.mjs';
+import { Store } from './store.mjs';
+import { acceptUpgrade, isUpgrade } from './ws.mjs';
+import { tlsOptions, describeTls } from './tls.mjs';
+import { parseProxyHeader } from './proxyproto.mjs';
+import { createServer as createFrontServer } from 'node:net';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const dist = path.join(root, 'dist');
+const port = Number(process.env.PORT ?? 4173);
+const host = process.env.HOST ?? '0.0.0.0';
+const store = new Store(process.env.WF_DB ?? path.join(root, 'server', 'data', 'wheatfield.db'));
+
+const COOKIE = 'wf_session';
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+};
+
+// ---------------------------------------------------------------- utilities
+function json(response, status, body) {
+  const payload = Buffer.from(JSON.stringify(body));
+  response.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': payload.length,
+    'cache-control': 'no-store',
+  });
+  response.end(payload);
+}
+
+function readBody(request, limit = 8192) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    request.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new Error('body too large'));
+        request.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    request.on('end', () => {
+      if (!chunks.length) return resolve({});
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        reject(new Error('bad json'));
+      }
+    });
+    request.on('error', reject);
+  });
+}
+
+function parseCookies(header = '') {
+  const out = {};
+  for (const part of header.split(';')) {
+    const at = part.indexOf('=');
+    if (at < 0) continue;
+    out[part.slice(0, at).trim()] = decodeURIComponent(part.slice(at + 1).trim());
+  }
+  return out;
+}
+
+function sessionCookie(token, maxAge, secure) {
+  // `Secure` keeps the cookie off any plain-HTTP request once the door is on
+  // TLS. It is only added when the connection really is encrypted: a Secure
+  // cookie over http:// would be dropped by the browser and nobody could log in.
+  return `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
+}
+
+/** True when this request arrived over TLS, so the cookie may carry `Secure`. */
+function isSecure(request) {
+  return Boolean(request.socket && request.socket.encrypted);
+}
+
+/**
+ * One address, no port, no IPv4-mapped IPv6 prefix.
+ *
+ * `[::1]:443`, `1.2.3.4:5678` and `::ffff:1.2.3.4` all have to collapse to the
+ * bare address, because the value is compared against other addresses (the
+ * "same network is invisible to each other" rule) and is shown in the HUD.
+ */
+function normalizeIp(value) {
+  let ip = String(value ?? '').trim();
+  if (!ip) return '';
+  if (ip.startsWith('[')) {
+    const close = ip.indexOf(']');
+    if (close > 0) ip = ip.slice(1, close);
+  } else if (/^\d{1,3}(\.\d{1,3}){3}:\d+$/.test(ip)) {
+    ip = ip.slice(0, ip.lastIndexOf(':'));
+  }
+  if (ip.startsWith('::ffff:')) ip = ip.slice(7);
+  return ip;
+}
+
+// A proxy on the machine itself: the loopback interface, always. Anything else
+// has to be named with WF_TRUSTED_PROXIES (comma separated).
+const TRUSTED_PROXIES = new Set(['127.0.0.1', '::1', '0:0:0:0:0:0:0:1']);
+for (const entry of String(process.env.WF_TRUSTED_PROXIES ?? '').split(',')) {
+  const ip = normalizeIp(entry);
+  if (ip) TRUSTED_PROXIES.add(ip);
+}
+
+/**
+ * The peer's address as it *really* is, which behind a tunnel is not the
+ * address of the socket.
+ *
+ * A tunnel (frp, ngrok, cloudflared, nginx) terminates the connection on the
+ * machine and opens a second one to us, so `remoteAddress` is always 127.0.0.1
+ * and every visitor looked like the same person: the side menu showed
+ * 127.0.0.1, and — worse — the "people on the same IP cannot see each other"
+ * rule hid *everybody* from everybody, because they all shared that address.
+ *
+ * X-Forwarded-For is only believed when the connection actually came from a
+ * proxy we trust. Otherwise a client could simply send the header and pick
+ * someone else's address: that would defeat the same-IP invisibility *and*
+ * hand out a fresh rate-limit bucket per made-up address.
+ */
+function addressOf(request) {
+  // A PROXY preamble is written by the forwarder, before any byte the client
+  // controls, so it is the most trustworthy address there is.
+  const fromProxyProtocol = normalizeIp(request.socket?.proxySource);
+  if (fromProxyProtocol) return fromProxyProtocol;
+
+  const direct = normalizeIp(request.socket?.remoteAddress) || 'unknown';
+  if (!TRUSTED_PROXIES.has(direct)) return direct;
+
+  const forwarded = request.headers['x-forwarded-for'];
+  if (forwarded) {
+    // "client, proxy1, proxy2" — walk from the right, which is the end our own
+    // proxy wrote, and take the first hop that is not another proxy.
+    const chain = String(forwarded)
+      .split(',')
+      .map((part) => normalizeIp(part))
+      .filter(Boolean);
+    for (let i = chain.length - 1; i >= 0; i -= 1) {
+      if (!TRUSTED_PROXIES.has(chain[i])) return chain[i];
+    }
+    if (chain.length) return chain[0];
+  }
+  const real = normalizeIp(request.headers['x-real-ip'])
+    || normalizeIp(request.headers['cf-connecting-ip'])
+    || normalizeIp(request.headers['true-client-ip']);
+  if (real) return real;
+
+  // A loopback peer with no forwarding header at all, reached under a name that
+  // is not this machine's: an opaque TCP tunnel. The real address never entered
+  // our process, so reporting 127.0.0.1 would be a lie — and a costly one,
+  // because "two people on the same address are invisible to each other" would
+  // then hide every player from every other player. null means "unknown".
+  if (isOpaqueTunnel(request)) return null;
+  return direct;
+}
+
+/** Names that mean "this machine", so a loopback peer is a real local visitor. */
+const LOCAL_HOSTS = /^(localhost|127\.\d+\.\d+\.\d+|::1|\[::1\]|0\.0\.0\.0)(:\d+)?$/i;
+
+/**
+ * True when the request arrived from a local forwarder under a public name.
+ * That is the signature of frp/ngrok-style TCP tunnelling: the socket is
+ * loopback, but the Host the browser asked for is not this machine.
+ */
+function isOpaqueTunnel(request) {
+  const host = String(request.headers.host ?? '');
+  if (!host || LOCAL_HOSTS.test(host)) return false;
+  return !hasForwardingHeader(request);
+}
+
+function hasForwardingHeader(request) {
+  return Boolean(
+    request.headers['x-forwarded-for']
+    || request.headers['x-real-ip']
+    || request.headers['cf-connecting-ip']
+    || request.headers['true-client-ip'],
+  );
+}
+
+/**
+ * Where this account last left this particular county, or null. The seed is part
+ * of the question: coordinates only mean something in the world they were
+ * walked in.
+ */
+function resumeFor(accountId, seed) {
+  if (!seed) return null;
+  const point = store.readPosition(accountId, String(seed).slice(0, 24));
+  if (!point) return null;
+  return { seed: String(seed).slice(0, 24), x: point.x, y: point.y, z: point.z, yaw: point.yaw };
+}
+
+function currentAccount(request) {
+  const token = parseCookies(request.headers.cookie)[COOKIE];
+  if (!token) return null;
+  return store.readSession(digestToken(token));
+}
+
+// A tiny sliding window per address, so one script cannot grind the login form.
+const attempts = new Map();
+function rateLimited(address) {
+  // No address, no bucket: see the note where `address` is computed.
+  if (!address) return false;
+  const now = Date.now();
+  const window = attempts.get(address) ?? [];
+  const recent = window.filter((t) => now - t < 10 * 60000);
+  recent.push(now);
+  attempts.set(address, recent);
+  return recent.length > 20;
+}
+
+// ------------------------------------------------------------------- routes
+async function handleApi(request, response, url) {
+  // null = an address we cannot know (opaque tunnel). Such a visitor must not
+  // swallow the shared bucket, or one person's retries would lock out the
+  // whole county; the per-name lockout still applies to them.
+  const address = addressOf(request);
+  const pathname = url.pathname;
+
+  if (pathname === '/api/me' && request.method === 'GET') {
+    const account = currentAccount(request);
+    // "Nobody is signed in yet" is the normal state of the door, not an error:
+    // answering 200 keeps the browser console clean on a first visit.
+    if (!account) return json(response, 200, { signedIn: false });
+    // The address is shown in the side menu: it is the same value the
+    // multiplayer room uses to decide who can see whom.
+    return json(response, 200, {
+      signedIn: true,
+      id: account.id,
+      name: account.name,
+      ip: addressOf(request),
+      resume: resumeFor(account.id, url.searchParams.get('seed')),
+    });
+  }
+
+  // What this very request looks like from the server's side. Behind a tunnel
+  // this answers the question "why does it say 127.0.0.1?" in one page visit:
+  // it shows the socket address, every forwarding header that arrived, and the
+  // address the game will actually use.
+  if (pathname === '/api/net-info' && request.method === 'GET') {
+    return json(response, 200, {
+      remoteAddress: request.socket?.remoteAddress ?? null,
+      proxyProtocol: request.socket?.proxySource ?? null,
+      headers: {
+        'x-forwarded-for': request.headers['x-forwarded-for'] ?? null,
+        'x-real-ip': request.headers['x-real-ip'] ?? null,
+        'cf-connecting-ip': request.headers['cf-connecting-ip'] ?? null,
+        'true-client-ip': request.headers['true-client-ip'] ?? null,
+      },
+      trusted: TRUSTED_PROXIES.has(normalizeIp(request.socket?.remoteAddress)),
+      resolved: addressOf(request),
+      note: 'resolved 是游戏里显示/使用的地址；127.0.0.1 + 全为 null 说明穿透没有携带客户端地址',
+    });
+  }
+
+  if (pathname === '/api/logout' && request.method === 'POST') {
+    const token = parseCookies(request.headers.cookie)[COOKIE];
+    // The socket usually closes a moment later and saves on its own, but a
+    // client that logs out without one must not lose the walk either.
+    const who = currentAccount(request);
+    if (who) {
+      for (const room of rooms.values()) {
+        for (const peer of room.peers) {
+          if (peer.user?.id === who.id) remember(peer);
+        }
+      }
+    }
+    if (token) store.closeSession(digestToken(token));
+    response.setHeader('set-cookie', sessionCookie('', 0, isSecure(request)));
+    return json(response, 200, { ok: true });
+  }
+
+  if ((pathname === '/api/register' || pathname === '/api/login') && request.method === 'POST') {
+    if (rateLimited(address)) return json(response, 429, { error: '尝试太频繁，稍后再试' });
+    let body;
+    try {
+      body = await readBody(request);
+    } catch {
+      return json(response, 400, { error: '请求格式不对' });
+    }
+    const nameError = validateName(body.username);
+    if (nameError) return json(response, 400, { error: nameError });
+    const passwordError = validatePassword(body.password);
+    if (passwordError) return json(response, 400, { error: passwordError });
+    const name = String(body.username).trim();
+    const key = name.toLocaleLowerCase();
+    const locked = store.lockRemaining(key);
+    if (locked > 0) {
+      return json(response, 429, { error: `登录失败次数过多，请 ${Math.ceil(locked / 60000)} 分钟后再试` });
+    }
+
+    if (pathname === '/api/register') {
+      if (store.findByNameKey(key)) return json(response, 409, { error: '这个名字已经被占用了' });
+      // Salted, iterated hash: the plaintext password never reaches the disk.
+      const secret = hashPassword(String(body.password));
+      let account;
+      try {
+        account = store.createAccount(name, key, secret);
+      } catch {
+        return json(response, 409, { error: '这个名字已经被占用了' });
+      }
+      const token = newSessionToken();
+      store.openSession(digestToken(token), account.id);
+      response.setHeader('set-cookie', sessionCookie(token, 30 * 86400, isSecure(request)));
+      return json(response, 201, {
+        id: account.id,
+        name: account.name,
+        ip: addressOf(request),
+        resume: resumeFor(account.id, body.seed),
+      });
+    }
+
+    const row = store.findByNameKey(key);
+    // Always run a verification, even for an unknown name, so a wrong guess
+    // costs the server the same work as a right one.
+    const ok = row
+      ? verifyPassword(String(body.password), row.secret)
+      : verifyPassword(String(body.password), hashPassword(String(body.password)));
+    if (!row || !ok) {
+      store.noteFailure(key);
+      return json(response, 401, { error: '名字或密码不对' });
+    }
+    store.clearFailures(key);
+    const token = newSessionToken();
+    store.openSession(digestToken(token), row.id);
+    response.setHeader('set-cookie', sessionCookie(token, 30 * 86400, isSecure(request)));
+    return json(response, 200, {
+      id: row.id,
+      name: row.name,
+      ip: addressOf(request),
+      resume: resumeFor(row.id, body.seed),
+    });
+  }
+
+  return json(response, 404, { error: '没有这个接口' });
+}
+
+async function serveStatic(request, response, url) {
+  let pathname = decodeURIComponent(url.pathname);
+  if (pathname.endsWith('/')) pathname += 'index.html';
+  const file = path.join(dist, pathname);
+  if (!file.startsWith(dist)) {
+    response.writeHead(403).end('forbidden');
+    return;
+  }
+  try {
+    const info = await stat(file);
+    if (!info.isFile()) throw new Error('dir');
+    const type = TYPES[path.extname(file)] ?? 'application/octet-stream';
+    const immutable = pathname.startsWith('/assets/') || pathname.startsWith('/fonts/');
+
+    // Precompressed siblings are written by scripts/precompress.mjs at build
+    // time. Serving them keeps the wire smaller (~586 KB → ~146 KB for the
+    // renderer) at zero per-request CPU, and the encoding is negotiated so a
+    // client that cannot decompress still gets the plain file.
+    const accept = String(request.headers['accept-encoding'] ?? '');
+    const encodings = [];
+    if (/\bbr\b/.test(accept)) encodings.push(['br', `${file}.br`]);
+    if (/\bgzip\b/.test(accept)) encodings.push(['gzip', `${file}.gz`]);
+    let serving = file;
+    let encoding = null;
+    for (const [name, candidate] of encodings) {
+      try {
+        const alt = await stat(candidate);
+        if (alt.isFile() && alt.size > 0) {
+          serving = candidate;
+          encoding = name;
+          break;
+        }
+      } catch {
+        // No precompressed sibling; try the next encoding or fall back.
+      }
+    }
+
+    const outInfo = encoding ? await stat(serving) : info;
+    const headers = {
+      'content-type': type,
+      'content-length': outInfo.size,
+      'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+      vary: 'accept-encoding',
+    };
+    if (encoding) headers['content-encoding'] = encoding;
+    response.writeHead(200, headers);
+    createReadStream(serving).pipe(response);
+  } catch {
+    // Single page app: anything unknown is the game itself.
+    const index = path.join(dist, 'index.html');
+    try {
+      const html = await stat(index);
+      response.writeHead(200, { 'content-type': TYPES['.html'], 'content-length': html.size, 'cache-control': 'no-cache' });
+      createReadStream(index).pipe(response);
+    } catch {
+      response.writeHead(404).end('run npm run build first');
+    }
+  }
+}
+
+// --------------------------------------------------------------- multiplayer
+// One room per world seed: people only see each other when they walk the same
+// county. State is relayed, never simulated here.
+const rooms = new Map();
+let nextId = 1;
+
+function roomFor(seed) {
+  let room = rooms.get(seed);
+  if (!room) {
+    room = { seed, peers: new Set(), snapshot: null, timer: null };
+    rooms.set(seed, room);
+  }
+  return room;
+}
+
+/**
+ * Who a given peer is allowed to see.
+ *
+ * Two people on the same address are invisible to each other: a shared house,
+ * a school, or one browser with two windows open must never turn into a crowd
+ * of ghosts walking through each other.
+ */
+/** Two addresses that are genuinely the same person's network. */
+function sameNetwork(a, b) {
+  // `null` means "unknown" (an opaque tunnel). Two unknowns are not evidence of
+  // anything, so they must not hide each other: that is what made a tunnelled
+  // county show every player as "alone".
+  if (!a || !b) return false;
+  return a === b;
+}
+
+function visibleTo(room, viewer) {
+  return [...room.peers].filter(
+    (peer) => peer !== viewer && !peer.closed && !sameNetwork(peer.ip, viewer.ip),
+  );
+}
+
+function rosterOf(room, viewer) {
+  return visibleTo(room, viewer).map((peer) => ({
+    id: peer.id,
+    // The account is sent as well as the connection id: a browser tab can be
+    // reloaded while its old socket is still open, and the client must never
+    // draw a second copy of the person holding the mouse.
+    account: peer.user.id,
+    name: peer.user.name,
+    x: peer.x ?? 0,
+    y: peer.y ?? 0,
+    z: peer.z ?? 0,
+    yaw: peer.yaw ?? 0,
+    car: peer.car ?? 0,
+  }));
+}
+
+/** Sends to every peer that is allowed to see `subject`. */
+function broadcastToViewers(room, subject, message) {
+  for (const peer of room.peers) {
+    if (peer.closed || peer === subject) continue;
+    if (sameNetwork(peer.ip, subject.ip)) continue;
+    peer.send(message);
+  }
+}
+
+const AUTOSAVE_MS = 30000;
+
+function tick(room) {
+  if (!room.peers.size) {
+    clearInterval(room.timer);
+    room.timer = null;
+    return;
+  }
+  // A few times a minute, not a few times a second: a crash should cost the
+  // walker their last few steps, never their afternoon.
+  const now = Date.now();
+  if (now - (room.savedAt ?? 0) > AUTOSAVE_MS) {
+    room.savedAt = now;
+    for (const peer of room.peers) {
+      if (!peer.closed) remember(peer);
+    }
+  }
+  // Eight snapshots a second is plenty for a walk, and a tenth of the traffic.
+  // Each peer gets its own roster, because the list depends on where it is.
+  for (const peer of room.peers) {
+    if (peer.closed) continue;
+    peer.send({ t: 'state', players: rosterOf(room, peer) });
+  }
+}
+
+function attach(peer, account, ip) {
+  peer.user = account;
+  peer.id = nextId++;
+  peer.ip = ip;
+  peer.onText = (message) => {
+    if (message.t === 'join') {
+      const seed = String(message.seed ?? '').slice(0, 24);
+      if (peer.room) leave(peer);
+      const room = roomFor(seed);
+      // One window per account per county. A second window takes over: the old
+      // one is told why and dropped, so the county never shows two of you.
+      for (const other of [...room.peers]) {
+        if (other.user.id !== account.id) continue;
+        other.send({ t: 'kicked', reason: 'duplicate' });
+        other.close(4001, 'duplicate session');
+      }
+      peer.room = room;
+      peer.seed = seed;
+      room.peers.add(peer);
+      peer.send({
+        t: 'welcome',
+        id: peer.id,
+        account: account.id,
+        ip: peer.ip,
+        name: peer.user.name,
+        seed,
+        players: rosterOf(room, peer),
+      });
+      broadcastToViewers(room, peer, {
+        t: 'join',
+        player: { id: peer.id, account: account.id, name: peer.user.name, x: 0, y: 0, z: 0, yaw: 0, car: 0 },
+      });
+      if (!room.timer) room.timer = setInterval(() => tick(room), 125);
+      return;
+    }
+    if (message.t === 'pos' && peer.room) {
+      const n = (v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : 0);
+      peer.x = n(message.x);
+      peer.y = n(message.y);
+      peer.z = n(message.z);
+      peer.yaw = n(message.yaw);
+      peer.car = message.car ? 1 : 0;
+      return;
+    }
+    if (message.t === 'ping') peer.send({ t: 'pong', at: message.at ?? 0 });
+  };
+  peer.onClose = () => leave(peer);
+  peer.send({ t: 'hello', name: account.name });
+}
+
+/**
+ * Writes where a walker currently is, so the next sign-in can put them back.
+ *
+ * Positions arrive eight times a second and are only interesting at the moment
+ * somebody leaves, so nothing is written on the hot path: this runs on
+ * disconnect, on logout, and from the room's own clock every thirty seconds so
+ * a killed process costs at most half a minute of walking.
+ */
+function remember(peer) {
+  if (!peer || peer.x === undefined || !peer.seed || !peer.user) return false;
+  return store.writePosition(peer.user.id, peer.seed, {
+    x: peer.x,
+    y: peer.y,
+    z: peer.z,
+    yaw: peer.yaw,
+    car: peer.car,
+  });
+}
+
+function leave(peer) {
+  const room = peer.room;
+  if (!room) return;
+  // Save before the peer leaves the room: after this point the position it
+  // was reporting has nowhere to live.
+  remember(peer);
+  room.peers.delete(peer);
+  peer.room = null;
+  broadcastToViewers(room, peer, { t: 'leave', id: peer.id });
+}
+
+// -------------------------------------------------------------------- server
+// With WF_TLS_CERT/WF_TLS_KEY set, the whole site (API, static files, the
+// WebSocket upgrade) is served over TLS 1.3 with a post-quantum hybrid key
+// exchange. Without them nothing changes and the server is plain HTTP, which is
+// what a box behind a TLS-terminating reverse proxy wants.
+let secure = null;
+try {
+  secure = tlsOptions();
+} catch (error) {
+  console.error(`[tls] ${error.message}`);
+  process.exit(1);
+}
+
+function handle(request, response) {
+  const url = new URL(request.url, `http://${request.headers.host ?? 'localhost'}`);
+  if (url.pathname.startsWith('/api/')) {
+    handleApi(request, response, url).catch(() => json(response, 500, { error: '服务器出错了' }));
+    return;
+  }
+  serveStatic(request, response, url).catch(() => response.writeHead(500).end('error'));
+}
+
+const server = secure ? createHttpsServer(secure, handle) : createServer(handle);
+
+// Accept a PROXY protocol preamble in front of a connection when one arrives.
+//
+// A TCP tunnel (frp `type = "tcp"`) copies bytes and carries no client address;
+// if it is configured with `proxyProtocolVersion = "v1"` it writes a short
+// "PROXY TCP4 <client> ..." line first, and this is how the real address
+// reaches us. It is detected rather than announced: an ordinary request starts
+// with "GET "/"POST ", which fails the prefix test instantly and is passed
+// through untouched. That matters because a tunnel that switches this on while
+// the server has it switched off would otherwise break every request — the
+// preamble would be parsed as a bad HTTP method.
+//
+// WF_PROXY_PROTOCOL=0 turns the sniffer off for anyone who wants the socket
+// path left completely alone.
+//
+// Not with TLS, though: a TLS server hands the socket straight to OpenSSL,
+// which reads the kernel handle rather than Node's readable buffer, so bytes we
+// have already consumed and pushed back are invisible to the handshake — the
+// connection just hangs. Behind a TLS tunnel, terminate TLS at the tunnel (or
+// at nginx in front) and let it pass X-Forwarded-For instead.
+const wantsProxyProtocol = process.env.WF_PROXY_PROTOCOL !== '0';
+const proxyProtocol = wantsProxyProtocol && !secure;
+if (wantsProxyProtocol && secure) {
+  console.warn('[proxy-protocol] 与 TLS 不能同时使用，已关闭；请让代理层终止 TLS 并转发 X-Forwarded-For');
+}
+let front = null;
+if (proxyProtocol) {
+  front = createFrontServer((socket) => {
+    // No pause() here: a socket paused before anything reads it never delivers
+    // its first bytes, and the connection simply hangs.
+    let buffered = Buffer.alloc(0);
+    const onData = (chunk) => {
+      buffered = Buffer.concat([buffered, chunk]);
+      const parsed = parseProxyHeader(buffered);
+      if (!parsed.done) return;
+      socket.removeListener('data', onData);
+      socket.removeListener('error', onSocketError);
+      if (parsed.source) socket.proxySource = parsed.source;
+      // Hand the socket over paused, with any leftover bytes pushed back in,
+      // so the HTTP parser sees exactly what the client sent.
+      socket.pause();
+      if (parsed.rest && parsed.rest.length) socket.unshift(parsed.rest);
+      server.emit('connection', socket);
+      socket.resume();
+    };
+    const onSocketError = () => socket.destroy();
+    socket.on('data', onData);
+    socket.on('error', onSocketError);
+  });
+  front.on('error', (error) => {
+    console.error(`[proxy-protocol] ${error.message}`);
+    process.exit(1);
+  });
+}
+
+server.on('upgrade', (request, socket) => {
+  const url = new URL(request.url, `http://${request.headers.host ?? 'localhost'}`);
+  if (url.pathname !== '/ws' || !isUpgrade(request)) {
+    socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+  // Websockets authenticate with the same HttpOnly session cookie as the API.
+  const account = currentAccount(request);
+  if (!account) {
+    socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+  const peer = acceptUpgrade(request, socket);
+  attach(peer, account, addressOf(request));
+});
+
+(front ?? server).listen(port, host, () => {
+  const scheme = secure ? 'https' : 'http';
+  console.log(`麦田公路 ready on ${scheme}://${host}:${port}`);
+  console.log(`accounts: ${process.env.WF_DB ?? 'server/data/wheatfield.db'}`);
+  if (secure) {
+    console.log(`key exchange: ${secure.ecdhCurve} (TLS 1.3 minimum, post-quantum hybrid first)`);
+  }
+  if (proxyProtocol) console.log('proxy protocol: auto (v1/v2 preamble accepted when present)');
+});
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    for (const room of rooms.values()) if (room.timer) clearInterval(room.timer);
+    front?.close();
+    server.close(() => process.exit(0));
+  });
+}
