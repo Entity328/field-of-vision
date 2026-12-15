@@ -244,6 +244,7 @@ function startPlayerAndWorld() {
         }
         toggleTeleportPicker();
       },
+      onPreview: () => toggleSkinPreview(),
     });
   }
   hud.attachWorld(world);

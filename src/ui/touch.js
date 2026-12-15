@@ -5,8 +5,8 @@
  *   - a floating stick in the lower-left: the ring appears wherever the thumb
  *     lands, so the hand never has to find a fixed target;
  *   - a look surface covering the 3D view: dragging it turns the head;
- *   - three round buttons for teleporting, running and jumping, plus pause and
- *     sound.
+ *   - three round buttons for teleporting, running and jumping, plus three
+ *     round icons for the skin preview, sound and pause.
  *
  * The module only moves the player and asks the game for a card: it never
  * touches the world or the HUD state, so the desktop path stays exactly as it
@@ -17,12 +17,13 @@ const STICK_RADIUS = 52;
 const STICK_DEADZONE = 0.16;
 
 export class TouchControls {
-  constructor({ player, onInteract, onPause, onSound, onTeleport }) {
+  constructor({ player, onInteract, onPause, onSound, onTeleport, onPreview }) {
     this.player = player;
     this.onInteract = onInteract;
     this.onPause = onPause;
     this.onSound = onSound;
     this.onTeleport = onTeleport;
+    this.onPreview = onPreview;
 
     this.layer = document.getElementById('touchLayer');
     this.hit = document.getElementById('touchStickZone');
@@ -126,6 +127,7 @@ export class TouchControls {
     const jump = document.getElementById('touchJump');
     const pause = document.getElementById('touchPause');
     const sound = document.getElementById('touchSound');
+    const preview = document.getElementById('touchPreview');
 
     // Opens the same card `T` opens; the card itself is tapped inside hud.js.
     // The press lamps up on its own timer: the card (and its backdrop) covers
@@ -169,6 +171,11 @@ export class TouchControls {
     sound.addEventListener('click', (event) => {
       event.preventDefault();
       this.onSound?.();
+    });
+    // Same action as `P`: drops the mannequin of your own skin in front of you.
+    preview?.addEventListener('click', (event) => {
+      event.preventDefault();
+      this.onPreview?.();
     });
 
     // The prompt pill doubles as the "read the sign" button on touch screens.
