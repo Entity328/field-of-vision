@@ -77,10 +77,21 @@ export class Hud {
     this.$('signCount').textContent = String(this.readSet.size);
   }
 
-  /** The teleport card's two buttons; the same actions have keyboard paths. */
+  /**
+   * The teleport card's controls: the two answer buttons, the close cross and
+   * the backdrop. Every one of them has a keyboard path, but on a touch screen
+   * these are the only paths there are.
+   */
   bindTeleportControls() {
     this.$('tpAccept')?.addEventListener('click', () => this.answerTeleport(true));
     this.$('tpDecline')?.addEventListener('click', () => this.answerTeleport(false));
+    this.$('tpClose')?.addEventListener('click', () => this.closeTeleportPicker());
+    // A tap anywhere off the card closes it. pointerdown, not click: the backdrop
+    // exists only to be dismissed, so it should not wait to see if it was a tap.
+    this.$('tpBackdrop')?.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      this.closeTeleportPicker();
+    });
   }
 
   bindStartControls({ onStart, onReseed, onSwitchAccount, onSignOut }) {
@@ -272,12 +283,16 @@ export class Hud {
     this.renderTeleportPicker();
     this.$('teleportPicker').classList.remove('is-hidden');
     this.$('teleportPicker').setAttribute('aria-hidden', 'false');
+    // Touch only: the dim sheet swallows the taps that would otherwise reach
+    // the stick or the look surface underneath the card.
+    this.$('tpBackdrop')?.classList.remove('is-hidden');
   }
 
   closeTeleportPicker() {
     this.tpOpen = false;
     this.$('teleportPicker').classList.add('is-hidden');
     this.$('teleportPicker').setAttribute('aria-hidden', 'true');
+    this.$('tpBackdrop')?.classList.add('is-hidden');
   }
 
   renderTeleportPicker() {

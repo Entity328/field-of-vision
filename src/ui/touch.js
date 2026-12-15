@@ -5,21 +5,24 @@
  *   - a floating stick in the lower-left: the ring appears wherever the thumb
  *     lands, so the hand never has to find a fixed target;
  *   - a look surface covering the 3D view: dragging it turns the head;
- *   - two round buttons for running and jumping, plus pause and sound.
+ *   - three round buttons for teleporting, running and jumping, plus pause and
+ *     sound.
  *
- * The module only moves the player: it never touches the world or the HUD
- * state, so the desktop path stays exactly as it was.
+ * The module only moves the player and asks the game for a card: it never
+ * touches the world or the HUD state, so the desktop path stays exactly as it
+ * was.
  */
 
 const STICK_RADIUS = 52;
 const STICK_DEADZONE = 0.16;
 
 export class TouchControls {
-  constructor({ player, onInteract, onPause, onSound }) {
+  constructor({ player, onInteract, onPause, onSound, onTeleport }) {
     this.player = player;
     this.onInteract = onInteract;
     this.onPause = onPause;
     this.onSound = onSound;
+    this.onTeleport = onTeleport;
 
     this.layer = document.getElementById('touchLayer');
     this.hit = document.getElementById('touchStickZone');
@@ -118,10 +121,24 @@ export class TouchControls {
   }
 
   bindButtons() {
+    const teleport = document.getElementById('touchTeleport');
     const sprint = document.getElementById('touchSprint');
     const jump = document.getElementById('touchJump');
     const pause = document.getElementById('touchPause');
     const sound = document.getElementById('touchSound');
+
+    // Opens the same card `T` opens; the card itself is tapped inside hud.js.
+    // The press lamps up on its own timer: the card (and its backdrop) covers
+    // the button before the finger is lifted, so no pointerup ever arrives.
+    teleport.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      teleport.classList.add('is-active');
+      window.setTimeout(() => teleport.classList.remove('is-active'), 180);
+      this.onTeleport?.();
+    });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
+      teleport.addEventListener(type, () => teleport.classList.remove('is-active'));
+    }
 
     const setSprint = (on) => {
       this.player.touchSprint = on;

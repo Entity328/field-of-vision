@@ -110,27 +110,33 @@
           <kbd class="only-keyboard">E</kbd><span id="promptText">读一读路牌</span>
         </div>
 
-        <!-- Teleporting. Both cards are keyboard-driven: the pointer is locked
-             while walking, so Enter/Tab and Y/N have to do the work. -->
+        <!-- Teleporting. On a keyboard both cards are driven by Enter/Tab and
+             Y/N, because the pointer is locked while walking; on a touch screen
+             the rows and buttons are tapped instead and the backdrop below the
+             picker takes the tap that means "never mind". -->
+        <div id="tpBackdrop" class="tp-backdrop is-hidden" aria-hidden="true"></div>
+
         <aside id="teleportPicker" class="tp-picker is-hidden" aria-hidden="true">
           <div class="tp-head">
             <span>REQUEST A RIDE</span>
             <span id="tpCount">0 位</span>
           </div>
+          <button id="tpClose" class="tp-close" type="button" aria-label="关闭传送面板">✕</button>
           <ul id="tpList" class="tp-list"></ul>
           <p id="tpEmpty" class="tp-empty">这附近没有别的人。</p>
           <div class="tp-foot">
-            <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
-            <span><kbd>ENTER</kbd> 申请</span>
-            <span><kbd>T</kbd> 关闭</span>
+            <span class="only-keyboard"><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+            <span class="only-keyboard"><kbd>ENTER</kbd> 申请</span>
+            <span class="only-keyboard"><kbd>T</kbd> 关闭</span>
+            <span class="only-touch">点一下名字 · 点空白处合上</span>
           </div>
         </aside>
 
         <div id="teleportAsk" class="tp-ask is-hidden" role="dialog" aria-live="assertive">
           <p><strong id="tpAskName">某人</strong> 请求传送到你这里</p>
           <div class="tp-ask-actions">
-            <button id="tpAccept" type="button" class="tp-yes"><kbd>Y</kbd> 同意</button>
-            <button id="tpDecline" type="button" class="tp-no"><kbd>N</kbd> 拒绝</button>
+            <button id="tpAccept" type="button" class="tp-yes"><kbd class="only-keyboard">Y</kbd> 同意</button>
+            <button id="tpDecline" type="button" class="tp-no"><kbd class="only-keyboard">N</kbd> 拒绝</button>
           </div>
           <span id="tpAskTimer" class="tp-ask-timer"></span>
         </div>
@@ -156,6 +162,7 @@
         <div id="touchStickZone" class="touch-stick-zone"></div>
         <div id="touchStick" class="touch-stick"><span id="touchStickKnob" class="touch-stick-knob"></span></div>
         <div class="touch-buttons">
+          <button id="touchTeleport" class="touch-button touch-button--tp" type="button" aria-label="传送到别人那里">传</button>
           <button id="touchSprint" class="touch-button touch-button--sprint" type="button">跑</button>
           <button id="touchJump" class="touch-button" type="button">跳</button>
         </div>

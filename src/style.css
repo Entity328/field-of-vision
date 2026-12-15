@@ -1615,7 +1615,9 @@ kbd {
 .is-touch.is-ios .biome-card,
 .is-touch.is-ios .interaction,
 .is-touch.is-ios .touch-button,
-.is-touch.is-ios .touch-icon {
+.is-touch.is-ios .touch-icon,
+.is-touch.is-ios .tp-picker,
+.is-touch.is-ios .tp-ask {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   background-color: rgba(11, 16, 13, 0.74);
@@ -1644,6 +1646,136 @@ kbd {
 .is-touch .reader-bottom button {
   padding: 8px 4px;
   font-size: 12px;
+}
+
+/* ------------------------------------------------- teleporting, with a thumb
+   The desktop cards are keyboard furniture: the pointer is locked, so nothing
+   on them can be clicked. On a touch screen every part of them has to be
+   tappable, and the picker has to sit above the thumb pad, which is where the
+   middle of the screen overlaps the stick. The backdrop is the "never mind"
+   target: it is the only thing between the card and the pad. */
+
+.is-touch .tp-backdrop {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 13;
+  background: rgba(6, 9, 7, 0.46);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity 0.16s ease, visibility 0.16s;
+}
+
+.is-touch .tp-backdrop.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.is-touch .tp-picker {
+  z-index: 14;
+  width: min(360px, calc(100vw - 32px));
+  pointer-events: auto;
+}
+
+.is-touch .tp-head {
+  padding-right: 34px;
+  font-size: 8.5px;
+}
+
+/* The cross is a touch-only control: on the desktop it would be behind the
+   locked pointer, and T already closes the card. */
+.is-touch .tp-close {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 40px;
+  height: 40px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--paper-faint);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.is-touch .tp-close:active {
+  color: var(--paper);
+}
+
+.is-touch .tp-list {
+  max-height: min(232px, 58dvh);
+}
+
+/* Rows are the buttons now: a 46 px row is the smallest thing a thumb hits
+   reliably, and ::active is the only press feedback there is. */
+.is-touch .tp-list li {
+  align-items: center;
+  min-height: 46px;
+  padding: 10px 10px;
+  font-size: 13px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.is-touch .tp-list li:active {
+  background: rgba(var(--accent-rgb), 0.22);
+}
+
+.is-touch .tp-list .tp-distance {
+  font-size: 10px;
+}
+
+.is-touch .tp-empty {
+  margin: 16px 4px 8px;
+  font-size: 12px;
+}
+
+.is-touch .tp-foot {
+  margin-top: 12px;
+  padding-top: 10px;
+  font-size: 9px;
+}
+
+.is-touch .tp-ask {
+  z-index: 15;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 188px);
+  padding: 13px 18px 11px;
+  font-size: 13px;
+  text-align: center;
+  pointer-events: auto;
+}
+
+.is-touch .tp-ask-actions {
+  gap: 12px;
+}
+
+.is-touch .tp-ask-actions button {
+  justify-content: center;
+  min-width: 108px;
+  min-height: 46px;
+  padding: 0 16px;
+  font-size: 12px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.is-touch .tp-ask-actions button:active {
+  background: rgba(216, 177, 96, 0.24);
+}
+
+.is-touch .tp-ask-timer {
+  font-size: 9px;
 }
 
 .is-touch .pause-actions button,
@@ -2077,6 +2209,11 @@ kbd {
 /* The pointer is locked while walking, so both cards are meant to be driven
    from the keyboard; the buttons exist for the touch build and for anybody who
    has already released the mouse. */
+.tp-backdrop,
+.tp-close {
+  display: none;
+}
+
 .tp-picker {
   position: absolute;
   left: 50%;

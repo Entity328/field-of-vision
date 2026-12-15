@@ -219,6 +219,15 @@ function startPlayerAndWorld() {
         if (started && !reading) player.releaseLock();
       },
       onSound: () => toggleSound(),
+      onTeleport: () => {
+        // The button is always on screen; say why it did nothing rather than
+        // open a card that cannot list anybody.
+        if (!multiplayer) {
+          hud.flash('离线漫游时没有人可以传送');
+          return;
+        }
+        toggleTeleportPicker();
+      },
     });
   }
   hud.attachWorld(world);
@@ -433,7 +442,10 @@ function bindTeleportKeys() {
     if (multiplayer?.askTeleport(entry.id)) {
       hud.closeTeleportPicker();
       hud.flash(`已请求传送到 ${entry.name}`);
+      return;
     }
+    // A tap that does nothing is unexplainable without a cursor: say it.
+    hud.flash('连不上服务器，稍后再试');
   };
   hud.bindTeleportControls();
 }
@@ -475,6 +487,10 @@ function teleportRefusal(name, reason) {
 function openTeleportPicker() {
   if (!multiplayer || !started || paused || reading) return;
   const people = remotePlayers?.list(player.position) ?? [];
+  // The card is modal on a touch screen, so the thumb is handed back: without
+  // this a stick that was still being pushed keeps the walker moving under the
+  // sheet, where the pad can no longer be seen or released.
+  touchControls?.reset();
   hud.openTeleportPicker(people, 0);
 }
 
@@ -497,7 +513,9 @@ function requestTeleportToSelection() {
   if (multiplayer?.askTeleport(target.id)) {
     hud.closeTeleportPicker();
     hud.flash(`已请求传送到 ${target.name}`);
+    return;
   }
+  hud.flash('连不上服务器，稍后再试');
 }
 
 function toggleSound() {
@@ -800,6 +818,11 @@ boot()
         },
         get environment() {
           return environment;
+        },
+        // The HUD is here so the self-check scripts can open the teleport card
+        // without a second real account behind it.
+        get hud() {
+          return hud;
         },
         enterGame() {
           started = true;
