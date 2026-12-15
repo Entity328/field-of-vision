@@ -17,6 +17,7 @@ import { Multiplayer } from './net/multiplayer.js';
 import { logout } from './net/api.js';
 import { RemotePlayers } from './world/remotePlayers.js';
 import { hasSkin, DEFAULT_SKIN_ID } from './world/skins/index.js';
+import { createSkinPreview, disposeSkinPreview } from './world/skinPreview.js';
 
 const params = new URLSearchParams(window.location.search);
 const seedText = params.get('seed') ?? String(DEFAULT_SEED);
@@ -129,6 +130,8 @@ let openDoor = null;
 // The spot the server handed back on sign-in, kept so the HUD can say why the
 // walk did not start at the usual first field.
 let resumedSpot = null;
+// A mannequin of your own skin, or null. Only ever exists while previewing.
+let skinPreview = null;
 
 function setLoading(progress, label) {
   hud.setLoading(progress, label);
@@ -204,6 +207,10 @@ function applyResume() {
 }
 
 function startPlayerAndWorld() {
+  if (skinPreview) {
+    disposeSkinPreview(scene, skinPreview);
+    skinPreview = null;
+  }
   const resumed = applyResume();
   resumedSpot = resumed;
   const spawn = world.getSpawn();
@@ -426,6 +433,11 @@ function bindTeleportKeys() {
       }
     }
 
+    if (event.code === 'KeyP') {
+      event.preventDefault();
+      toggleSkinPreview();
+      return;
+    }
     if (event.code === 'KeyT') {
       event.preventDefault();
       toggleTeleportPicker();
@@ -526,6 +538,33 @@ function requestTeleportToSelection() {
     return;
   }
   hud.flash('连不上服务器，稍后再试');
+}
+
+/**
+ * A mannequin of your own skin, three metres ahead. Single-player is otherwise
+ * entirely first person: the skin you pick is only ever drawn on other people,
+ * so without this there is no way to look at what you are wearing.
+ */
+function toggleSkinPreview() {
+  if (!player || !scene) return;
+  if (skinPreview) {
+    disposeSkinPreview(scene, skinPreview);
+    skinPreview = null;
+    hud.flash('收起预览');
+    return;
+  }
+  skinPreview = createSkinPreview({
+    scene,
+    skinId: MY_SKIN,
+    origin: player.position,
+    yaw: player.yaw,
+    groundAt: (x, z) => world.surfaceHeight(x, z),
+  });
+  if (!skinPreview) {
+    hud.flash('这个皮肤建不出来');
+    return;
+  }
+  hud.flash(`预览：${skinPreview.userData.preview.name} · 再按 P 收起`);
 }
 
 function toggleSound() {
@@ -776,6 +815,7 @@ function animate() {
     );
   }
   remotePlayers?.update(dt);
+  skinPreview?.userData.preview?.animate(dt, time);
 
   const activeCameraZ = player.position.z;
   // One biome sample per frame: the same weights feed the sky, the audio mix
