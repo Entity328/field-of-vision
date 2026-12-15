@@ -2364,3 +2364,67 @@ kbd {
   color: var(--paper-faint);
   font-variant-numeric: tabular-nums;
 }
+
+/* ---------------------------------------------------------- player model */
+.pause-model {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 16px 0 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--paper-dim);
+}
+
+.pause-model-label {
+  color: var(--paper-faint);
+  font-size: 8px;
+  letter-spacing: 0.18em;
+}
+
+.pause-model-status {
+  flex: 1;
+  min-width: 120px;
+  color: var(--paper);
+  font-variant-numeric: tabular-nums;
+}
+
+.pause-model-status.is-error {
+  color: #d2764b;
+}
+
+.pause-model-pick,
+.pause-model-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--paper);
+  font-family: inherit;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+}
+
+.pause-model-pick:hover,
+.pause-model-clear:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.pause-model-clear.is-hidden {
+  display: none;
+}
+
+/* A finger needs a bigger target than a mouse. */
+.is-touch .pause-model-pick,
+.is-touch .pause-model-clear {
+  min-height: 44px;
+  padding: 0 16px;
+}

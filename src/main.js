@@ -1,5 +1,5 @@
 import './style.css';
-import { ACESFilmicToneMapping, Color, MathUtils, PCFShadowMap, PCFSoftShadowMap, PerspectiveCamera, Raycaster, SRGBColorSpace, Scene, Timer, Vector2, WebGLRenderer } from 'three';
+import { ACESFilmicToneMapping, Color, Group, MathUtils, PCFShadowMap, PCFSoftShadowMap, PerspectiveCamera, Raycaster, SRGBColorSpace, Scene, Timer, Vector2, WebGLRenderer } from 'three';
 import { DEFAULT_SEED, CHUNK_LENGTH, FUEL_RANGE, PLAYER_EYE } from './core/constants.js';
 import { stringToSeed } from './core/random.js';
 import { World } from './world/world.js';
@@ -16,8 +16,7 @@ import { AuthScreen } from './ui/auth.js';
 import { Multiplayer } from './net/multiplayer.js';
 import { logout } from './net/api.js';
 import { RemotePlayers } from './world/remotePlayers.js';
-import { hasSkin, DEFAULT_SKIN_ID } from './world/skins/index.js';
-import { createSkinPreview, disposeSkinPreview } from './world/skinPreview.js';
+import { loadModelTemplate, instantiate, modelUrl, countTriangles } from './world/models.js';
 
 const params = new URLSearchParams(window.location.search);
 const seedText = params.get('seed') ?? String(DEFAULT_SEED);
@@ -56,14 +55,6 @@ function detectLowEnd() {
   }
   return (navigator.hardwareConcurrency ?? 8) <= 4;
 }
-// Which skin this walker wears. Nothing picks it in the UI yet and the server
-// stores nothing about it, so it comes from the URL: ?skin=catgirl.
-const skinParam = params.get('skin');
-const MY_SKIN = skinParam && hasSkin(skinParam) ? skinParam : DEFAULT_SKIN_ID;
-if (skinParam && !hasSkin(skinParam)) {
-  console.warn(`[skin] 没有这个皮肤：${skinParam}，用回 ${DEFAULT_SKIN_ID}`);
-}
-
 const qualityParam = params.get('quality');
 const LOW_END = qualityParam === null ? detectLowEnd() : qualityParam === 'low';
 
@@ -130,8 +121,11 @@ let openDoor = null;
 // The spot the server handed back on sign-in, kept so the HUD can say why the
 // walk did not start at the usual first field.
 let resumedSpot = null;
-// A mannequin of your own skin, or null. Only ever exists while previewing.
-let skinPreview = null;
+// The version string of the model this account has uploaded, or null. The
+// server owns it; the client only mirrors it to know what to fetch.
+let myModelVersion = null;
+// The mannequin used to look at your own model when nobody else is around.
+let modelPreview = null;
 
 function setLoading(progress, label) {
   hud.setLoading(progress, label);
@@ -207,10 +201,7 @@ function applyResume() {
 }
 
 function startPlayerAndWorld() {
-  if (skinPreview) {
-    disposeSkinPreview(scene, skinPreview);
-    skinPreview = null;
-  }
+  clearModelPreview();
   const resumed = applyResume();
   resumedSpot = resumed;
   const spawn = world.getSpawn();
@@ -244,7 +235,7 @@ function startPlayerAndWorld() {
         }
         toggleTeleportPicker();
       },
-      onPreview: () => toggleSkinPreview(),
+      onPreview: () => toggleModelPreview(),
     });
   }
   hud.attachWorld(world);
@@ -259,6 +250,8 @@ function startPlayerAndWorld() {
  * again after a switch, so the same build serves both.
  */
 function attachSession() {
+  // The status line belongs to whoever is signed in.
+  if (!account) setModelStatus('未上传 · 用默认小人');
   hud.setAccount(account?.name ?? null);
   hud.setIp(account ? account.ip : undefined);
   hud.setPing(null);
@@ -271,7 +264,6 @@ function attachSession() {
   remotePlayers.dispose();
   multiplayer = new Multiplayer({
     seed: String(seed),
-    skin: MY_SKIN,
     onRoster: (players, context) => {
       remotePlayers.setRoster(players, context);
       if (players) hud.setOnline(Math.max(0, remotePlayers.count));
@@ -436,7 +428,7 @@ function bindTeleportKeys() {
 
     if (event.code === 'KeyP') {
       event.preventDefault();
-      toggleSkinPreview();
+      toggleModelPreview();
       return;
     }
     if (event.code === 'KeyT') {
@@ -542,30 +534,105 @@ function requestTeleportToSelection() {
 }
 
 /**
- * A mannequin of your own skin, three metres ahead. Single-player is otherwise
- * entirely first person: the skin you pick is only ever drawn on other people,
- * so without this there is no way to look at what you are wearing.
+ * Puts an uploaded model on the server. The browser does the parsing, so a
+ * broken file costs this tab and nothing else; the server only checks the size
+ * and the magic bytes.
  */
-function toggleSkinPreview() {
-  if (!player || !scene) return;
-  if (skinPreview) {
-    disposeSkinPreview(scene, skinPreview);
-    skinPreview = null;
-    hud.flash('收起预览');
+async function uploadModel(file) {
+  if (!file) return;
+  if (!account) {
+    setModelStatus('离线漫游时不能上传', true);
     return;
   }
-  skinPreview = createSkinPreview({
-    scene,
-    skinId: MY_SKIN,
-    origin: player.position,
-    yaw: player.yaw,
-    groundAt: (x, z) => world.surfaceHeight(x, z),
+  setModelStatus('上传中…');
+  try {
+    const response = await fetch('/api/skin', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'model/gltf-binary' },
+      body: file,
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      setModelStatus(payload.error ?? `上传失败（${response.status}）`, true);
+      return;
+    }
+    myModelVersion = payload.skin ?? null;
+    setModelStatus(`已上传 · ${(payload.size / 1024).toFixed(0)} KB`);
+    hud.flash('模型已上传 · 别人现在看到的是它');
+    // If the preview is open it is showing the old body.
+    if (modelPreview) {
+      clearModelPreview();
+      toggleModelPreview();
+    }
+  } catch {
+    setModelStatus('连接不到服务器', true);
+  }
+}
+
+async function clearModel() {
+  if (!account) return;
+  try {
+    const response = await fetch('/api/skin', { method: 'DELETE', credentials: 'same-origin' });
+    if (!response.ok) {
+      setModelStatus('移除失败', true);
+      return;
+    }
+    myModelVersion = null;
+    setModelStatus('未上传 · 用默认小人');
+    hud.flash('已恢复默认小人');
+    clearModelPreview();
+  } catch {
+    setModelStatus('连接不到服务器', true);
+  }
+}
+
+function setModelStatus(text, isError = false) {
+  const node = document.getElementById('modelStatus');
+  if (!node) return;
+  node.textContent = text;
+  node.classList.toggle('is-error', isError);
+  document.getElementById('modelClear')?.classList.toggle('is-hidden', !myModelVersion);
+}
+
+/** A body of your own model, three metres ahead, so you can look at it alone. */
+function toggleModelPreview() {
+  if (modelPreview) {
+    clearModelPreview();
+    return;
+  }
+  if (!myModelVersion) {
+    hud.flash('还没有上传模型 · 在暂停界面选择 .glb');
+    return;
+  }
+  const url = modelUrl(account.id, myModelVersion);
+  loadModelTemplate(url)
+    .then((template) => {
+      if (modelPreview || !player) return;
+      const body = instantiate(template);
+      const holder = new Group();
+      holder.add(body);
+      const forwardX = -Math.sin(player.yaw);
+      const forwardZ = -Math.cos(player.yaw);
+      const x = player.position.x + forwardX * 3.2;
+      const z = player.position.z + forwardZ * 3.2;
+      holder.position.set(x, world.surfaceHeight(x, z), z);
+      holder.rotation.y = player.yaw + Math.PI;
+      holder.name = 'model-preview';
+      scene.add(holder);
+      modelPreview = holder;
+      hud.flash(`预览 · ${countTriangles(body)} 个三角形 · 再按一次收起`);
+    })
+    .catch(() => hud.flash('这个模型加载不出来'));
+}
+
+function clearModelPreview() {
+  if (!modelPreview) return;
+  modelPreview.traverse((node) => {
+    if (node.isMesh || node.isSkinnedMesh) node.geometry?.dispose?.();
   });
-  if (!skinPreview) {
-    hud.flash('这个皮肤建不出来');
-    return;
-  }
-  hud.flash(`预览：${skinPreview.userData.preview.name} · 再按 P 收起`);
+  scene.remove(modelPreview);
+  modelPreview = null;
 }
 
 function toggleSound() {
@@ -615,6 +682,13 @@ function reseed(value) {
 
 async function boot() {
   bindTeleportKeys();
+  document.getElementById('modelFile')?.addEventListener('change', (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (file) uploadModel(file);
+  });
+  document.getElementById('modelClear')?.addEventListener('click', () => clearModel());
+
   hud.bindStartControls({
     onStart: beginPlay,
     onReseed: reseed,
@@ -816,7 +890,7 @@ function animate() {
     );
   }
   remotePlayers?.update(dt);
-  skinPreview?.userData.preview?.animate(dt, time);
+  if (modelPreview) modelPreview.rotation.y += dt * 0.55;
 
   const activeCameraZ = player.position.z;
   // One biome sample per frame: the same weights feed the sky, the audio mix

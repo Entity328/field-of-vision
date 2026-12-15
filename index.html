@@ -146,7 +146,6 @@
           <span><kbd>SHIFT</kbd> 奔跑</span>
           <span><kbd>SPACE</kbd> 跳过沟渠</span>
           <span><kbd>T</kbd> 传送</span>
-          <span><kbd>P</kbd> 看自己</span>
           <span><kbd>M</kbd> 声音</span>
           <span><kbd>ESC</kbd> 暂停</span>
         </div>
@@ -168,7 +167,7 @@
           <button id="touchJump" class="touch-button" type="button">跳</button>
         </div>
         <div class="touch-top">
-          <button id="touchPreview" class="touch-icon" type="button" aria-label="看自己的皮肤">衣</button>
+          <button id="touchPreview" class="touch-icon" type="button" aria-label="预览自己的模型">衣</button>
           <button id="touchSound" class="touch-icon" type="button" aria-label="声音开关">♪</button>
           <button id="touchPause" class="touch-icon" type="button" aria-label="暂停">❙❙</button>
         </div>
@@ -296,6 +295,19 @@
             <span class="pause-account-label">当前漫游者</span>
             <strong id="pauseAccount">离线漫游</strong>
           </div>
+          <!-- Player model. A file input is the one control that already works
+               with a finger on every platform: tapping it opens the system
+               picker, so the touch build needs nothing extra. -->
+          <div class="pause-model">
+            <span class="pause-model-label">我的模型 · GLB</span>
+            <span id="modelStatus" class="pause-model-status">未上传 · 用默认小人</span>
+            <label class="pause-model-pick">
+              <input id="modelFile" type="file" accept=".glb,model/gltf-binary" hidden />
+              <span>选择 .glb</span>
+            </label>
+            <button id="modelClear" type="button" class="pause-model-clear is-hidden">移除</button>
+          </div>
+
           <div class="pause-actions">
             <button id="pauseReseedButton" type="button">换一个世界</button>
             <button id="backToTitleButton" type="button">回到封面</button>

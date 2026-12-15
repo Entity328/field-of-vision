@@ -11,6 +11,7 @@ import { hashPassword, verifyPassword, newSessionToken, digestToken, validateNam
 import { Store } from './store.mjs';
 import { acceptUpgrade, isUpgrade } from './ws.mjs';
 import { tlsOptions, describeTls } from './tls.mjs';
+import { ModelStore, MAX_MODEL_BYTES } from './models.mjs';
 import { parseProxyHeader } from './proxyproto.mjs';
 import { createServer as createFrontServer } from 'node:net';
 
@@ -19,6 +20,11 @@ const dist = path.join(root, 'dist');
 const port = Number(process.env.PORT ?? 4173);
 const host = process.env.HOST ?? '0.0.0.0';
 const store = new Store(process.env.WF_DB ?? path.join(root, 'server', 'data', 'wheatfield.db'));
+// Uploaded player models live next to the database, and for the same reason:
+// they belong to accounts, not to the repository.
+const models = new ModelStore(
+  process.env.WF_SKINS ?? path.join(root, 'server', 'data', 'skins'),
+);
 
 const COOKIE = 'wf_session';
 const TYPES = {
@@ -41,6 +47,50 @@ function json(response, status, body) {
     'cache-control': 'no-store',
   });
   response.end(payload);
+}
+
+/**
+ * Collects a request body as bytes. For uploads, not JSON.
+ *
+ * An oversized body is *drained* rather than cut off: destroying the socket the
+ * moment the limit is passed leaves the browser with a network error and no
+ * message, which is a terrible way to say "too big". The bytes are dropped on
+ * the floor as they arrive, and only a body several times over the limit is
+ * killed outright.
+ */
+function readBinary(request, limit) {
+  const hardLimit = limit * 4;
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    let overflow = false;
+    const chunks = [];
+    request.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > hardLimit) {
+        const error = new Error('too large');
+        error.code = 'TOO_LARGE';
+        request.destroy();
+        reject(error);
+        return;
+      }
+      if (size > limit) {
+        overflow = true;
+        chunks.length = 0;
+        return;
+      }
+      chunks.push(chunk);
+    });
+    request.on('end', () => {
+      if (overflow) {
+        const error = new Error('too large');
+        error.code = 'TOO_LARGE';
+        reject(error);
+        return;
+      }
+      resolve(Buffer.concat(chunks));
+    });
+    request.on('error', reject);
+  });
 }
 
 function readBody(request, limit = 8192) {
@@ -267,6 +317,44 @@ async function handleApi(request, response, url) {
     });
   }
 
+  // A player's uploaded model. Public on purpose — it is what everybody else
+  // renders — and immutable, because the version in the URL changes with the
+  // bytes.
+  if (pathname.startsWith('/skin/') && request.method === 'GET') {
+    const match = /^\/skin\/(\d+)\.glb$/.exec(pathname);
+    if (!match) return json(response, 404, { error: '没有这个模型' });
+    const bytes = models.read(match[1]);
+    if (!bytes) return json(response, 404, { error: '没有这个模型' });
+    response.writeHead(200, {
+      'content-type': 'model/gltf-binary',
+      'content-length': bytes.length,
+      'cache-control': 'public, max-age=31536000, immutable',
+      // A model is content, not code; nothing here should ever be sniffed.
+      'x-content-type-options': 'nosniff',
+    });
+    response.end(bytes);
+    return;
+  }
+
+  // Uploading / removing one's own model.
+  if (pathname === '/api/skin' && (request.method === 'POST' || request.method === 'DELETE')) {
+    const account = currentAccount(request);
+    if (!account) return json(response, 401, { error: '先登录' });
+    if (request.method === 'DELETE') {
+      models.remove(account.id);
+      return json(response, 200, { ok: true, skin: null });
+    }
+    let body;
+    try {
+      body = await readBinary(request, MAX_MODEL_BYTES);
+    } catch {
+      return json(response, 413, { error: `模型太大了（上限 ${Math.round(MAX_MODEL_BYTES / 1024)} KB）` });
+    }
+    const result = models.save(account.id, body);
+    if (result.error) return json(response, 400, { error: result.error });
+    return json(response, 200, { ok: true, skin: result.version, size: result.size });
+  }
+
   if (pathname === '/api/logout' && request.method === 'POST') {
     const token = parseCookies(request.headers.cookie)[COOKIE];
     // The socket usually closes a moment later and saves on its own, but a
@@ -459,7 +547,9 @@ function rosterOf(room, viewer) {
     z: peer.z ?? 0,
     yaw: peer.yaw ?? 0,
     car: peer.car ?? 0,
-    skin: peer.skin ?? DEFAULT_SKIN,
+    // null when this player has never uploaded a model; the client draws the
+    // default walker for them.
+    skin: models.version(peer.user.id),
   }));
 }
 
@@ -473,18 +563,6 @@ function broadcastToViewers(room, subject, message) {
 }
 
 const AUTOSAVE_MS = 30000;
-
-// Skin ids travel with a walker so everybody draws the same body. The server
-// does not know what any of them look like — it only guarantees the string is
-// short and boring (a-z 0-9 _ -), because it is relayed straight into the
-// client's renderer. A skin this build has never heard of is the client's
-// problem: it falls back to the default walker on its own.
-const SKIN_PATTERN = /^[a-z0-9_-]{1,32}$/;
-const DEFAULT_SKIN = 'walker';
-
-function sanitizeSkin(value) {
-  return typeof value === 'string' && SKIN_PATTERN.test(value) ? value : null;
-}
 
 // Teleport requests. A walker may ask to be brought to somebody else; the
 // somebody else has to agree, because being teleported onto is a change to
@@ -560,7 +638,6 @@ function attach(peer, account, ip) {
       }
       peer.room = room;
       peer.seed = seed;
-      peer.skin = sanitizeSkin(message.skin) ?? peer.skin ?? DEFAULT_SKIN;
       room.peers.add(peer);
       peer.send({
         t: 'welcome',
@@ -582,7 +659,7 @@ function attach(peer, account, ip) {
           z: 0,
           yaw: 0,
           car: 0,
-          skin: peer.skin ?? DEFAULT_SKIN,
+          skin: models.version(account.id),
         },
       });
       if (!room.timer) room.timer = setInterval(() => tick(room), 125);
@@ -595,10 +672,6 @@ function attach(peer, account, ip) {
       peer.z = n(message.z);
       peer.yaw = n(message.yaw);
       peer.car = message.car ? 1 : 0;
-      // A malformed id is ignored rather than reset: a client that stops
-      // sending the field keeps the skin it was already wearing.
-      const skin = sanitizeSkin(message.skin);
-      if (skin) peer.skin = skin;
       return;
     }
     // ---------------------------------------------------------- teleporting
@@ -718,7 +791,7 @@ try {
 
 function handle(request, response) {
   const url = new URL(request.url, `http://${request.headers.host ?? 'localhost'}`);
-  if (url.pathname.startsWith('/api/')) {
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/skin/')) {
     handleApi(request, response, url).catch(() => json(response, 500, { error: '服务器出错了' }));
     return;
   }
