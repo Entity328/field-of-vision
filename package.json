@@ -19,7 +19,8 @@
     "push": "node scripts/push-github.mjs",
     "push:dry": "node scripts/push-github.mjs --dry-run",
     "teleporttest": "node scripts/teleporttest.mjs",
-    "skysun": "node scripts/skysun.mjs"
+    "skysun": "node scripts/skysun.mjs",
+    "skintest": "node scripts/skintest.mjs"
   },
   "devDependencies": {
     "playwright": "^1.65.1",

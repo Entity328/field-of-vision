@@ -16,6 +16,7 @@ import { AuthScreen } from './ui/auth.js';
 import { Multiplayer } from './net/multiplayer.js';
 import { logout } from './net/api.js';
 import { RemotePlayers } from './world/remotePlayers.js';
+import { hasSkin, DEFAULT_SKIN_ID } from './world/skins/index.js';
 
 const params = new URLSearchParams(window.location.search);
 const seedText = params.get('seed') ?? String(DEFAULT_SEED);
@@ -54,6 +55,14 @@ function detectLowEnd() {
   }
   return (navigator.hardwareConcurrency ?? 8) <= 4;
 }
+// Which skin this walker wears. Nothing picks it in the UI yet and the server
+// stores nothing about it, so it comes from the URL: ?skin=catgirl.
+const skinParam = params.get('skin');
+const MY_SKIN = skinParam && hasSkin(skinParam) ? skinParam : DEFAULT_SKIN_ID;
+if (skinParam && !hasSkin(skinParam)) {
+  console.warn(`[skin] 没有这个皮肤：${skinParam}，用回 ${DEFAULT_SKIN_ID}`);
+}
+
 const qualityParam = params.get('quality');
 const LOW_END = qualityParam === null ? detectLowEnd() : qualityParam === 'low';
 
@@ -254,6 +263,7 @@ function attachSession() {
   remotePlayers.dispose();
   multiplayer = new Multiplayer({
     seed: String(seed),
+    skin: MY_SKIN,
     onRoster: (players, context) => {
       remotePlayers.setRoster(players, context);
       if (players) hud.setOnline(Math.max(0, remotePlayers.count));

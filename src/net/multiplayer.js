@@ -4,8 +4,20 @@
 const SEND_HZ = 8;
 
 export class Multiplayer {
-  constructor({ seed, onRoster, onStatus, onLatency, onTeleportRequest, onTeleportAnswer, onTeleportCancel }) {
+  constructor({
+    seed,
+    skin = 'walker',
+    onRoster,
+    onStatus,
+    onLatency,
+    onTeleportRequest,
+    onTeleportAnswer,
+    onTeleportCancel,
+  }) {
     this.seed = String(seed);
+    // Which body this client wears. The server only relays the id; what any id
+    // looks like is decided by the client drawing it.
+    this.skin = skin;
     this.onRoster = onRoster;
     this.onStatus = onStatus;
     this.onLatency = onLatency;
@@ -33,7 +45,7 @@ export class Multiplayer {
     socket.addEventListener('open', () => {
       this.retry = 0;
       this.ready = true;
-      socket.send(JSON.stringify({ t: 'join', seed: this.seed }));
+      socket.send(JSON.stringify({ t: 'join', seed: this.seed, skin: this.skin }));
       this.onStatus?.('online');
       // A ping every three seconds; the round trip is the number the menu shows.
       clearInterval(this.pingTimer);
@@ -147,6 +159,7 @@ export class Multiplayer {
         z: Math.round(z * 100) / 100,
         yaw: Math.round(yaw * 1000) / 1000,
         car: car ? 1 : 0,
+        skin: this.skin,
       }),
     );
   }

@@ -3,18 +3,16 @@
 // Snapshots arrive eight times a second, so positions are eased toward the last
 // one; at walking speed that reads as motion instead of teleporting.
 import {
-  BoxGeometry,
   CanvasTexture,
+  Color,
   Group,
-  Mesh,
-  MeshStandardMaterial,
-  SphereGeometry,
   Sprite,
   SpriteMaterial,
   SRGBColorSpace,
   Vector3,
 } from 'three';
 import { buildVehicle } from './vehicles.js';
+import { buildSkin, skinHeight, DEFAULT_SKIN_ID } from './skins/index.js';
 
 const COATS = [0x9d6a4e, 0x4e6a7c, 0x6f7c52, 0x7c5f7c, 0x8a7a52];
 
@@ -73,22 +71,12 @@ export class RemotePlayers {
 
   create(player) {
     const group = new Group();
-    const coat = new MeshStandardMaterial({ color: COATS[player.id % COATS.length], roughness: 0.88 });
-    const skin = new MeshStandardMaterial({ color: 0xd8ab84, roughness: 0.82 });
-    const dark = new MeshStandardMaterial({ color: 0x30363a, roughness: 0.94 });
-    const figure = new Group();
-    const part = (geometry, material, y, x = 0, z = 0) => {
-      const mesh = new Mesh(geometry, material);
-      mesh.position.set(x, y, z);
-      mesh.castShadow = true;
-      figure.add(mesh);
-    };
-    part(new BoxGeometry(0.18, 0.64, 0.22), dark, 0.32, -0.13);
-    part(new BoxGeometry(0.18, 0.64, 0.22), dark, 0.32, 0.13);
-    part(new BoxGeometry(0.52, 0.74, 0.34), coat, 1.02);
-    part(new BoxGeometry(0.13, 0.52, 0.16), coat, 1.04, -0.33);
-    part(new BoxGeometry(0.13, 0.52, 0.16), coat, 1.04, 0.33);
-    part(new SphereGeometry(0.155, 8, 6), skin, 1.62);
+    // The body comes from the skin registry. An id this client does not know
+    // falls back to the default walker, so a player can never be invisible just
+    // because they are wearing something this build has never heard of.
+    const skinId = typeof player.skin === 'string' ? player.skin : DEFAULT_SKIN_ID;
+    const tint = new Color(COATS[player.id % COATS.length]);
+    const { object: figure } = buildSkin(skinId, { tint });
     group.add(figure);
 
     const car = buildVehicle(
@@ -103,13 +91,16 @@ export class RemotePlayers {
       new SpriteMaterial({ map: labelTexture(player.name), transparent: true, depthWrite: false }),
     );
     sprite.scale.set(2.4, 0.6, 1);
-    sprite.position.set(0, 2.1, 0);
+    // The plate hangs above the head of whatever skin is being worn.
+    sprite.position.set(0, skinHeight(skinId) + 0.24, 0);
     group.add(sprite);
 
     group.position.set(player.x, player.y, player.z);
     this.scene.add(group);
     const entry = {
       name: player.name,
+      skin: skinId,
+      skinHeight: skinHeight(skinId),
       group,
       figure,
       car,
@@ -153,6 +144,7 @@ export class RemotePlayers {
 
   update(dt) {
     const ease = 1 - Math.exp(-10 * dt);
+    this.elapsed = (this.elapsed ?? 0) + dt;
     for (const entry of this.players.values()) {
       const position = entry.group.position;
       position.x += (entry.target.x - position.x) * ease;
@@ -164,7 +156,12 @@ export class RemotePlayers {
       entry.group.rotation.y += delta * ease;
       entry.figure.visible = !entry.carMode;
       entry.car.visible = entry.carMode;
-      entry.sprite.position.y = entry.carMode ? 2.5 : 2.1;
+      // The plate rides just above whatever head the skin has, and a little
+      // higher when its wearer is in a car.
+      entry.sprite.position.y = (entry.carMode ? entry.skinHeight + 0.9 : entry.skinHeight + 0.24);
+      // Skins may animate themselves: a tail, a sway, a bob. Optional, and only
+      // called for the figure that is actually on screen.
+      if (entry.figure.visible) entry.figure.userData?.animate?.(dt, this.elapsed);
     }
   }
 

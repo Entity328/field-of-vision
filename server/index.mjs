@@ -459,6 +459,7 @@ function rosterOf(room, viewer) {
     z: peer.z ?? 0,
     yaw: peer.yaw ?? 0,
     car: peer.car ?? 0,
+    skin: peer.skin ?? DEFAULT_SKIN,
   }));
 }
 
@@ -472,6 +473,18 @@ function broadcastToViewers(room, subject, message) {
 }
 
 const AUTOSAVE_MS = 30000;
+
+// Skin ids travel with a walker so everybody draws the same body. The server
+// does not know what any of them look like — it only guarantees the string is
+// short and boring (a-z 0-9 _ -), because it is relayed straight into the
+// client's renderer. A skin this build has never heard of is the client's
+// problem: it falls back to the default walker on its own.
+const SKIN_PATTERN = /^[a-z0-9_-]{1,32}$/;
+const DEFAULT_SKIN = 'walker';
+
+function sanitizeSkin(value) {
+  return typeof value === 'string' && SKIN_PATTERN.test(value) ? value : null;
+}
 
 // Teleport requests. A walker may ask to be brought to somebody else; the
 // somebody else has to agree, because being teleported onto is a change to
@@ -547,6 +560,7 @@ function attach(peer, account, ip) {
       }
       peer.room = room;
       peer.seed = seed;
+      peer.skin = sanitizeSkin(message.skin) ?? peer.skin ?? DEFAULT_SKIN;
       room.peers.add(peer);
       peer.send({
         t: 'welcome',
@@ -559,7 +573,17 @@ function attach(peer, account, ip) {
       });
       broadcastToViewers(room, peer, {
         t: 'join',
-        player: { id: peer.id, account: account.id, name: peer.user.name, x: 0, y: 0, z: 0, yaw: 0, car: 0 },
+        player: {
+          id: peer.id,
+          account: account.id,
+          name: peer.user.name,
+          x: 0,
+          y: 0,
+          z: 0,
+          yaw: 0,
+          car: 0,
+          skin: peer.skin ?? DEFAULT_SKIN,
+        },
       });
       if (!room.timer) room.timer = setInterval(() => tick(room), 125);
       return;
@@ -571,6 +595,10 @@ function attach(peer, account, ip) {
       peer.z = n(message.z);
       peer.yaw = n(message.yaw);
       peer.car = message.car ? 1 : 0;
+      // A malformed id is ignored rather than reset: a client that stops
+      // sending the field keeps the skin it was already wearing.
+      const skin = sanitizeSkin(message.skin);
+      if (skin) peer.skin = skin;
       return;
     }
     // ---------------------------------------------------------- teleporting
