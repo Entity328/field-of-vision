@@ -4,11 +4,23 @@
 const SEND_HZ = 8;
 
 export class Multiplayer {
-  constructor({ seed, onRoster, onStatus, onLatency, onTeleportRequest, onTeleportAnswer, onTeleportCancel }) {
+  constructor({
+    seed,
+    onRoster,
+    onStatus,
+    onLatency,
+    onTeleportRequest,
+    onTeleportAnswer,
+    onTeleportCancel,
+    onChat,
+    onChatSlow,
+  }) {
     this.seed = String(seed);
     this.onRoster = onRoster;
     this.onStatus = onStatus;
     this.onLatency = onLatency;
+    this.onChat = onChat;
+    this.onChatSlow = onChatSlow;
     this.onTeleportRequest = onTeleportRequest;
     this.onTeleportAnswer = onTeleportAnswer;
     this.onTeleportCancel = onTeleportCancel;
@@ -60,6 +72,10 @@ export class Multiplayer {
           selfAccount: this.selfAccount,
           selfIp: this.selfIp,
         });
+      } else if (message.t === 'chat') {
+        this.onChat?.({ from: message.from, name: message.name, text: message.text });
+      } else if (message.t === 'chat-slow') {
+        this.onChatSlow?.();
       } else if (message.t === 'tp-request') {
         this.onTeleportRequest?.({ from: message.from, name: message.name });
       } else if (message.t === 'tp-answer') {
@@ -115,6 +131,13 @@ export class Multiplayer {
   ping() {
     if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
     this.socket.send(JSON.stringify({ t: 'ping', at: Date.now() }));
+  }
+
+  /** Says something in the room. False when there is no room yet. */
+  sendChat(text) {
+    if (!this.ready || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.socket.send(JSON.stringify({ t: 'chat', text: String(text ?? '') }));
+    return true;
   }
 
   /** "May I come to you?" The other walker decides. */

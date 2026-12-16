@@ -235,7 +235,13 @@ function startPlayerAndWorld() {
         }
         toggleTeleportPicker();
       },
-      onPreview: () => toggleModelPreview(),
+      onChat: () => {
+        if (!hud.openChat()) return;
+        if (player) {
+          player.keys.clear();
+          player.inputBlocked = true;
+        }
+      },
     });
   }
   hud.attachWorld(world);
@@ -274,6 +280,8 @@ function attachSession() {
       if (status !== 'online') hud.setPing(null);
     },
     onLatency: (ms) => hud.setPing(ms),
+    onChat: ({ name, text }) => hud.addChat({ name, text }),
+    onChatSlow: () => hud.addChat({ text: '说得太快了，缓一缓' }),
     onTeleportRequest: ({ from, name }) => {
       // Only one card at a time: a second request replaces the first, which is
       // also what the server does with the pending set.
@@ -403,6 +411,51 @@ async function leaveAccount({ switching }) {
 }
 
 /**
+ * Slash commands, typed into the chat field.
+ *
+ * They never leave the browser: a command is something this client does, not
+ * something the room hears. Everything that is not a command goes to the room.
+ */
+function runChatCommand(text) {
+  const [rawName, ...rest] = text.slice(1).trim().split(/\s+/);
+  const name = rawName.toLowerCase();
+  if (name === 'skin') {
+    toggleModelPreview();
+    return true;
+  }
+  if (name === 'help') {
+    hud.addChat({ text: '/skin — 看看自己的模型；/help — 这条' });
+    return true;
+  }
+  hud.addChat({ text: `没有这个命令：/${rawName}` });
+  return true;
+}
+
+/** Sends whatever is in the chat field, or runs it as a command. */
+function submitChat() {
+  const input = document.getElementById('chatInput');
+  if (!input) return;
+  const text = input.value.trim();
+  hud.closeChat();
+  if (player) {
+    player.inputBlocked = false;
+    player.keys.clear();
+  }
+  if (!text) return;
+  if (text.startsWith('/')) {
+    runChatCommand(text);
+  } else if (!multiplayer) {
+    hud.addChat({ text: '离线漫游时没有人能听见你' });
+  } else if (!multiplayer.sendChat(text)) {
+    hud.addChat({ text: '还没连上，稍等一下再发' });
+  } else {
+    // Own messages are not echoed by the server, so show them here.
+    hud.addChat({ name: account?.name ?? '我', text });
+  }
+  void hadFocus;
+}
+
+/**
  * Keys for the teleport cards. They are handled down here rather than in the
  * Player because the walker's key handler ignores everything until the pointer
  * is locked, and these have to work while it is.
@@ -426,9 +479,17 @@ function bindTeleportKeys() {
       }
     }
 
-    if (event.code === 'KeyP') {
+    if (event.code === 'Enter' || event.code === 'NumpadEnter') {
+      // Enter belongs to the chat while it is open; the field's own handler
+      // deals with it then.
+      if (hud.chatVisible) return;
       event.preventDefault();
-      toggleModelPreview();
+      if (hud.openChat()) {
+        if (player) {
+          player.keys.clear();
+          player.inputBlocked = true;
+        }
+      }
       return;
     }
     if (event.code === 'KeyT') {
@@ -682,6 +743,27 @@ function reseed(value) {
 
 async function boot() {
   bindTeleportKeys();
+  const chatForm = document.getElementById('chatForm');
+  chatForm?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    submitChat();
+  });
+  document.getElementById('chatInput')?.addEventListener('keydown', (event) => {
+    if (event.code === 'Escape') {
+      event.preventDefault();
+      hud.closeChat();
+      if (player) {
+        player.inputBlocked = false;
+        // The browser drops pointer lock on Escape; ask for it back so closing
+        // chat does not also leave the walk paused.
+        player.requestLock();
+      }
+      return;
+    }
+    // Enter is handled by the form's submit event.
+    event.stopPropagation();
+  });
+
   document.getElementById('modelFile')?.addEventListener('change', (event) => {
     const file = event.target.files?.[0];
     event.target.value = '';

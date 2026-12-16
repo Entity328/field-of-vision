@@ -36,6 +36,7 @@ export class Hud {
     this.onReaderClose = null;
     this.lastSign = null;
     this.spanKey = null;
+    this.chatOpen = false;
     this.tpOpen = false;
     this.tpList = [];
     this.tpIndex = 0;
@@ -373,6 +374,62 @@ export class Hud {
 
   get teleportRequestOpen() {
     return Boolean(this.tpAnswer);
+  }
+
+  // ------------------------------------------------------------------ chat
+
+  /**
+   * Appends one line to the log. `name` is null for system lines (commands and
+   * notices), which are drawn without a speaker.
+   */
+  addChat({ name = null, text, ttl = 14000 }) {
+    const log = this.$('chatLog');
+    if (!log) return;
+    const line = document.createElement('div');
+    line.className = name ? 'chat-line' : 'chat-line is-system';
+    if (name) {
+      const who = document.createElement('b');
+      who.textContent = name;
+      line.append(who);
+    }
+    line.append(document.createTextNode(text));
+    log.append(line);
+    // Keep the log short: an old line is not worth a scrollbar over the road.
+    while (log.children.length > 6) log.firstChild.remove();
+    if (ttl > 0) {
+      window.setTimeout(() => {
+        line.classList.add('is-fading');
+        window.setTimeout(() => line.remove(), 700);
+      }, ttl);
+    }
+  }
+
+  /** Opens the chat field and focuses it. Returns false when it is unavailable. */
+  openChat(prefill = '') {
+    const form = this.$('chatForm');
+    const input = this.$('chatInput');
+    if (!form || !input) return false;
+    form.classList.remove('is-hidden');
+    input.value = prefill;
+    this.chatOpen = true;
+    // The pointer stays locked — releasing it would pause the game — so the
+    // walker's own key handling is blocked instead (see Player.inputBlocked).
+    input.focus({ preventScroll: true });
+    return true;
+  }
+
+  closeChat() {
+    const form = this.$('chatForm');
+    const input = this.$('chatInput');
+    if (!form || !input) return;
+    form.classList.add('is-hidden');
+    input.value = '';
+    input.blur();
+    this.chatOpen = false;
+  }
+
+  get chatVisible() {
+    return Boolean(this.chatOpen);
   }
 
   setPrompt(text) {

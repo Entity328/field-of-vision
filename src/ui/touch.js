@@ -17,13 +17,13 @@ const STICK_RADIUS = 52;
 const STICK_DEADZONE = 0.16;
 
 export class TouchControls {
-  constructor({ player, onInteract, onPause, onSound, onTeleport, onPreview }) {
+  constructor({ player, onInteract, onPause, onSound, onTeleport, onChat }) {
     this.player = player;
     this.onInteract = onInteract;
     this.onPause = onPause;
     this.onSound = onSound;
     this.onTeleport = onTeleport;
-    this.onPreview = onPreview;
+    this.onChat = onChat;
 
     this.layer = document.getElementById('touchLayer');
     this.hit = document.getElementById('touchStickZone');
@@ -171,10 +171,10 @@ export class TouchControls {
       event.preventDefault();
       this.onSound?.();
     });
-    // Same action as `P`: your own uploaded model, three metres ahead.
-    document.getElementById('touchPreview')?.addEventListener('click', (event) => {
+    // Opens the chat field; on a phone that means the system keyboard.
+    document.getElementById('touchChat')?.addEventListener('click', (event) => {
       event.preventDefault();
-      this.onPreview?.();
+      this.onChat?.();
     });
 
     // The prompt pill doubles as the "read the sign" button on touch screens.

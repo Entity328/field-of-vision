@@ -56,6 +56,7 @@ export class Player {
     // Driving: null while walking. When set it holds the car's own state, so
     // the walking physics below never has to know a car exists.
     this.car = null;
+    this.inputBlocked = false;
     this.cameraLift = 0;
     this.eyeY = null;
     this.eyeTarget = null;
@@ -76,8 +77,11 @@ export class Player {
   }
 
   bindEvents() {
+    // `inputBlocked` is set while the chat field is open: the pointer stays
+    // locked, so without this every letter typed into chat would also walk,
+    // and moving the mouse would swing the head.
     window.addEventListener('keydown', (event) => {
-      if (!this.locked) return;
+      if (!this.locked || this.inputBlocked) return;
       this.keys.add(event.code);
       if (['Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) {
         event.preventDefault();
@@ -99,7 +103,7 @@ export class Player {
 
     document.addEventListener('mousemove', (event) => {
       // A touch device has no pointer lock; looking around is a finger drag.
-      if (!this.locked || this.touchMode) return;
+      if (!this.locked || this.touchMode || this.inputBlocked) return;
       this.yaw -= event.movementX * this.mouseSensitivity;
       this.pitch -= event.movementY * this.mouseSensitivity;
       this.pitch = MathUtils.clamp(this.pitch, -1.38, 1.38);
@@ -184,6 +188,7 @@ export class Player {
     const sideZ = car.z + 1.9 * sin;
     this.world.parkVehicle(car.vehicle, car.x, car.z, car.y, car.yaw);
     this.car = null;
+    this.inputBlocked = false;
     this.position.set(sideX, car.y + PLAYER_EYE, sideZ);
     this.feetY = this.world.surfaceHeight(sideX, sideZ, car.y + 1) + 0.01;
     this.velocity.set(0, 0, 0);

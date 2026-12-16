@@ -106,6 +106,14 @@
           <span id="fuelText" class="fuel-text">100%</span>
         </div>
 
+        <!-- Chat. The log fades out on its own; the input is only on screen
+             while it is being typed into, so the road stays visible. -->
+        <div id="chatLog" class="chat-log" aria-live="polite"></div>
+        <form id="chatForm" class="chat-form is-hidden" autocomplete="off">
+          <input id="chatInput" type="text" maxlength="200" placeholder="说点什么…（/skin 看自己的模型）"
+                 aria-label="聊天输入" spellcheck="false" />
+        </form>
+
         <div id="interactionPrompt" class="interaction is-hidden">
           <kbd class="only-keyboard">E</kbd><span id="promptText">读一读路牌</span>
         </div>
@@ -146,6 +154,7 @@
           <span><kbd>SHIFT</kbd> 奔跑</span>
           <span><kbd>SPACE</kbd> 跳过沟渠</span>
           <span><kbd>T</kbd> 传送</span>
+          <span><kbd>ENTER</kbd> 聊天</span>
           <span><kbd>M</kbd> 声音</span>
           <span><kbd>ESC</kbd> 暂停</span>
         </div>
@@ -167,7 +176,7 @@
           <button id="touchJump" class="touch-button" type="button">跳</button>
         </div>
         <div class="touch-top">
-          <button id="touchPreview" class="touch-icon" type="button" aria-label="预览自己的模型">衣</button>
+          <button id="touchChat" class="touch-icon" type="button" aria-label="聊天">💬</button>
           <button id="touchSound" class="touch-icon" type="button" aria-label="声音开关">♪</button>
           <button id="touchPause" class="touch-icon" type="button" aria-label="暂停">❙❙</button>
         </div>

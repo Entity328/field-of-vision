@@ -569,9 +569,40 @@ const AUTOSAVE_MS = 30000;
 // their game too. The numbers keep one person from pestering the county: one
 // request per requester, a few seconds between asks, and a request that nobody
 // answers simply expires.
+// Chat is relayed, never stored: nothing a walker says outlives their session.
+// The limits are there because the room is shared — one person flooding it
+// would drown everybody else, and an unbounded string would cost every client.
+const CHAT_MAX_LENGTH = 200;
+const CHAT_BURST = 4;
+const CHAT_WINDOW_MS = 5000;
+
 const TELEPORT_COOLDOWN_MS = 5000;
 const TELEPORT_TIMEOUT_MS = 30000;
 const TELEPORT_MAX_PENDING = 3;
+
+/**
+ * Chat text as it will be relayed: one line, no control characters, trimmed,
+ * length-capped. Anything else — a newline stuffed with terminal escapes, a
+ * wall of text — never leaves the server.
+ */
+function sanitizeChat(value) {
+  if (typeof value !== 'string') return null;
+  // Strip control characters (including newlines and tabs) rather than escape
+  // them: chat is one line, and a line break in a name plate is nobody's idea
+  // of a good time.
+  const cleaned = value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return null;
+  return cleaned.length > CHAT_MAX_LENGTH ? `${cleaned.slice(0, CHAT_MAX_LENGTH - 1)}…` : cleaned;
+}
+
+/** Sliding window: `CHAT_BURST` messages per `CHAT_WINDOW_MS` per peer. */
+function mayChat(peer, now) {
+  const stamps = peer.chatStamps ?? (peer.chatStamps = []);
+  while (stamps.length && now - stamps[0] > CHAT_WINDOW_MS) stamps.shift();
+  if (stamps.length >= CHAT_BURST) return false;
+  stamps.push(now);
+  return true;
+}
 
 /** A peer that is in a room, still connected, and is not `except`. */
 function peerInRoom(room, id, except = null) {
@@ -721,6 +752,25 @@ function attach(peer, account, ip) {
         accept,
         // Where the target stands right now. Sent once, and only on a yes.
         ...(accept ? { x: peer.x ?? 0, y: peer.y ?? 0, z: peer.z ?? 0, yaw: peer.yaw ?? 0 } : {}),
+      });
+      return;
+    }
+
+    if (message.t === 'chat' && peer.room) {
+      const text = sanitizeChat(message.text);
+      if (!text) return;
+      if (!mayChat(peer, Date.now())) {
+        peer.send({ t: 'chat-slow' });
+        return;
+      }
+      // Everybody who can see the speaker hears it — the same rule that decides
+      // who can see whom, so people sharing an address do not suddenly become
+      // each other's pen pals.
+      broadcastToViewers(peer.room, peer, {
+        t: 'chat',
+        from: peer.id,
+        name: peer.user.name,
+        text,
       });
       return;
     }
