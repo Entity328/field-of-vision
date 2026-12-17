@@ -590,6 +590,54 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
+/* Fuel drums in hand. A second, smaller pill above the tank: the tank only
+   exists while driving, but drums are carried on foot too. */
+.can-gauge {
+  position: absolute;
+  left: 50%;
+  bottom: 194px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 14px;
+  border: 1px solid var(--line-strong);
+  background: rgba(12, 17, 14, 0.78);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  transition: opacity 0.25s ease, visibility 0.25s;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+}
+
+.can-gauge.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.can-label {
+  color: var(--muted);
+}
+
+.can-slot {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--paper-faint);
+}
+
+.can-slot i {
+  font-style: normal;
+  font-size: 9px;
+  letter-spacing: 0.14em;
+}
+
+.can-slot b {
+  color: var(--paper);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
 .interaction {
   position: absolute;
   left: 50%;
@@ -1617,7 +1665,8 @@ kbd {
 .is-touch.is-ios .touch-button,
 .is-touch.is-ios .touch-icon,
 .is-touch.is-ios .tp-picker,
-.is-touch.is-ios .tp-ask {
+.is-touch.is-ios .tp-ask,
+.is-touch.is-ios .can-gauge {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   background-color: rgba(11, 16, 13, 0.74);
@@ -1630,6 +1679,10 @@ kbd {
 
 .is-touch .mini-toast {
   bottom: calc(env(safe-area-inset-bottom, 0px) + 152px);
+}
+
+.is-touch .can-gauge {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 194px);
 }
 
 .is-touch .first-hint {

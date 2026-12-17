@@ -56,6 +56,9 @@ export class Player {
     // Driving: null while walking. When set it holds the car's own state, so
     // the walking physics below never has to know a car exists.
     this.car = null;
+    // Fuel drums in hand. Empty ones are filled at a pump; full ones pour a
+    // tank's worth into the car anywhere and come back empty.
+    this.barrels = { empty: 0, full: 0 };
     this.inputBlocked = false;
     this.cameraLift = 0;
     this.eyeY = null;
@@ -186,6 +189,9 @@ export class Player {
     // Out on the driver's side, a step clear of the door.
     const sideX = car.x - 1.9 * cos;
     const sideZ = car.z + 1.9 * sin;
+    // The tank belongs to the car, not to the seat: getting out must not put
+    // back whatever the plan said before anybody drove it.
+    car.vehicle.fuel = car.fuel;
     this.world.parkVehicle(car.vehicle, car.x, car.z, car.y, car.yaw);
     this.car = null;
     this.inputBlocked = false;
@@ -201,6 +207,37 @@ export class Player {
   refuel() {
     if (!this.car) return false;
     if (this.car.fuel >= this.car.maxFuel - 0.5) return false;
+    this.car.fuel = this.car.maxFuel;
+    return true;
+  }
+
+  /** Picks up one empty drum at a filling station. */
+  takeEmptyBarrel() {
+    this.barrels.empty += 1;
+    return true;
+  }
+
+  /**
+   * Fills one carried empty drum at a pump. The pump is an infinite source,
+   * so there is no per-visit limit and nothing to track between calls.
+   */
+  fillBarrel() {
+    if (this.barrels.empty <= 0) return false;
+    this.barrels.empty -= 1;
+    this.barrels.full += 1;
+    return true;
+  }
+
+  /**
+   * Pours a full drum into the car, anywhere. The drum is not consumed: it
+   * comes back empty, ready to be filled at the next pump.
+   */
+  useFullBarrel() {
+    if (!this.car) return false;
+    if (this.barrels.full <= 0) return false;
+    if (this.car.fuel >= this.car.maxFuel - 0.5) return false;
+    this.barrels.full -= 1;
+    this.barrels.empty += 1;
     this.car.fuel = this.car.maxFuel;
     return true;
   }

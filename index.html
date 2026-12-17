@@ -110,9 +110,16 @@
              while it is being typed into, so the road stays visible. -->
         <div id="chatLog" class="chat-log" aria-live="polite"></div>
         <form id="chatForm" class="chat-form is-hidden" autocomplete="off">
-          <input id="chatInput" type="text" maxlength="200" placeholder="说点什么…（/skin 看自己的模型）"
+          <input id="chatInput" type="text" maxlength="200" placeholder="说点什么…（/tp-store 去加油站，/skin 看模型）"
                  aria-label="聊天输入" spellcheck="false" />
         </form>
+
+        <!-- Fuel drums carried. Only shown while at least one is in hand. -->
+        <div id="canGauge" class="can-gauge is-hidden">
+          <span class="can-label">油桶</span>
+          <span class="can-slot"><i>满</i><b id="canFull">0</b></span>
+          <span class="can-slot"><i>空</i><b id="canEmpty">0</b></span>
+        </div>
 
         <div id="interactionPrompt" class="interaction is-hidden">
           <kbd class="only-keyboard">E</kbd><span id="promptText">读一读路牌</span>

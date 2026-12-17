@@ -17,6 +17,7 @@ import { Multiplayer } from './net/multiplayer.js';
 import { logout } from './net/api.js';
 import { RemotePlayers } from './world/remotePlayers.js';
 import { loadModelTemplate, instantiate, modelUrl, countTriangles } from './world/models.js';
+import { stationArrivals } from './world/vehicles.js';
 
 const params = new URLSearchParams(window.location.search);
 const seedText = params.get('seed') ?? String(DEFAULT_SEED);
@@ -411,6 +412,49 @@ async function leaveAccount({ switching }) {
 }
 
 /**
+ * `/tp-store`: put the walker on the forecourt of the nearest filling station,
+ * or the car they are driving, wherever they are. The station comes from the
+ * plan grid (see world.getNearestStation), so this works before its chunk has
+ * loaded; the chunk stream catches up a frame or two later, the same way it
+ * does after any other teleport.
+ */
+function teleportToNearestStore() {
+  if (!player || !world) return;
+  const station = world.getNearestStation(player.position);
+  if (!station) {
+    hud.addChat({ text: '附近没有加油站' });
+    return;
+  }
+  const jumped = Math.hypot(station.x - player.position.x, station.z - player.position.z);
+  const at = stationArrivals(station);
+  if (player.car) {
+    // The driver and the car are one thing, so the whole car moves: a
+    // walker-only teleport would be undone by the next frame of car physics.
+    const car = player.car;
+    car.x = at.car.x;
+    car.z = at.car.z;
+    car.y = at.car.y;
+    car.yaw = at.car.yaw;
+    car.speed = 0;
+    car.vehicle.group.position.set(at.car.x, at.car.y, at.car.z);
+    car.vehicle.group.rotation.set(0, at.car.yaw, 0);
+    player.position.set(at.car.x, at.car.y + PLAYER_EYE, at.car.z);
+    player.feetY = at.car.y;
+    player.velocity.set(0, 0, 0);
+    player.onGround = true;
+    player.eyeY = null;
+    player.eyeTarget = null;
+    world.update(at.car.x, at.car.z);
+    player.camera.position.set(at.car.x, at.car.y + PLAYER_EYE, at.car.z);
+    player.camera.rotation.set(player.pitch, player.yaw, 0);
+  } else {
+    placePlayerAt(at.walk.x, at.walk.z, at.walk.yaw);
+  }
+  hud.flash('到了最近的加油站');
+  hud.addChat({ text: `最近加油站 · ${(jumped / 1000).toFixed(1)} km · ${player.car ? '车开过来了' : '到了门口'}` });
+}
+
+/**
  * Slash commands, typed into the chat field.
  *
  * They never leave the browser: a command is something this client does, not
@@ -423,8 +467,12 @@ function runChatCommand(text) {
     toggleModelPreview();
     return true;
   }
+  if (name === 'tp-store') {
+    teleportToNearestStore();
+    return true;
+  }
   if (name === 'help') {
-    hud.addChat({ text: '/skin — 看看自己的模型；/help — 这条' });
+    hud.addChat({ text: '/tp-store — 去最近的加油站；/skin — 看看自己的模型；/help — 这条' });
     return true;
   }
   hud.addChat({ text: `没有这个命令：/${rawName}` });
@@ -452,7 +500,6 @@ function submitChat() {
     // Own messages are not echoed by the server, so show them here.
     hud.addChat({ name: account?.name ?? '我', text });
   }
-  void hadFocus;
 }
 
 /**
@@ -701,34 +748,89 @@ function toggleSound() {
   hud.flash(enabled ? '声音：开' : '声音：关');
 }
 
+/** "4 km" — the distance one refuel buys, in the words a walker reads. */
+function fuelRangeText() {
+  const km = FUEL_RANGE / 1000;
+  return `${Number.isInteger(km) ? km : km.toFixed(1)} km`;
+}
+
 /**
- * The one interaction key. Priority is by what is closest and most useful:
- * a pump while driving beats getting out, a car beats a signpost, a signpost
- * beats nothing.
+ * What `E` would do right now. The prompt pill and the key both read this, so
+ * the label can never promise an action the key does not take.
+ *
+ * Priority is by what is closest and most useful: a pump while driving beats
+ * getting out, a full drum beats getting out, a parked car beats a signpost.
  */
+function currentAction() {
+  if (!player) return null;
+  if (player.car) {
+    const pump = player.fuelLevel < 0.999 ? world.getNearestPump(player.position, 7) : null;
+    if (pump) return { kind: 'pump' };
+    if (player.barrels.empty > 0 && world.getNearestPump(player.position, 7)) return { kind: 'fill' };
+    if (player.fuelLevel < 0.999 && player.barrels.full > 0) return { kind: 'drum' };
+    if (player.car.speed < 1.5) return { kind: 'exit' };
+    return null;
+  }
+  const barrel = world.getNearestBarrel(player.position, 2.4);
+  if (barrel) return { kind: 'take', barrel };
+  // The car before the pump: a car is something you walk up to and press, while
+  // the pump is a 7 m zone. With the pump first, parking next to it while
+  // carrying an empty drum made `E` fill drums instead of letting you back in.
+  const vehicle = world.getNearestVehicle(player.position, 3.6);
+  if (vehicle) return { kind: 'enter', vehicle };
+  if (player.barrels.empty > 0 && world.getNearestPump(player.position, 7)) return { kind: 'fill' };
+  const sign = world.getNearestSign(player.position, 5.2);
+  if (sign) return { kind: 'sign', sign };
+  return null;
+}
+
+/** The pill text for an action; null means there is nothing to press. */
+function actionLabel(action) {
+  switch (action.kind) {
+    case 'pump': return '加油';
+    case 'fill': return '接油';
+    case 'drum': return '用油桶加油';
+    case 'exit': return '下车';
+    case 'take': return '拿起油桶';
+    case 'enter': return action.vehicle.fuel > 0 ? '上车' : '上车（没油）';
+    case 'sign': return hud.readSet.has(action.sign.worldKey) ? '再看一眼路牌' : '读一读路牌';
+    default: return null;
+  }
+}
+
+/** The one interaction key. */
 function interact() {
   if (!player || !started || paused || reading || !player.locked) return;
-  if (player.car) {
-    const pump = world.getNearestPump(player.position, 7);
-    if (pump && player.fuelLevel < 0.999) {
+  const action = currentAction();
+  if (!action) return;
+  switch (action.kind) {
+    case 'pump':
       player.refuel();
-      hud.flash(`加满了 · 还能开 ${FUEL_RANGE} m`);
-      return;
-    }
-    if (player.car.speed < 1.5) {
+      hud.flash(`加满了 · 还能开 ${fuelRangeText()}`);
+      break;
+    case 'fill':
+      if (player.fillBarrel()) hud.flash('接满一桶油');
+      break;
+    case 'drum':
+      if (player.useFullBarrel()) hud.flash(`倒进一桶油 · 还能开 ${fuelRangeText()}`);
+      break;
+    case 'exit':
       player.exitVehicle();
       hud.flash('下车');
-    }
-    return;
+      break;
+    case 'take':
+      if (world.takeBarrel(action.barrel) && player.takeEmptyBarrel()) {
+        hud.flash('拿起一个空油桶');
+      }
+      break;
+    case 'enter':
+      player.enterVehicle(action.vehicle);
+      hud.flash(action.vehicle.fuel > 0 ? '上车 · 还有点油' : '上车 · 油箱是空的');
+      break;
+    case 'sign':
+      openSign(action.sign);
+      break;
   }
-  const vehicle = world.getNearestVehicle(player.position, 3.6);
-  if (vehicle) {
-    player.enterVehicle(vehicle);
-    hud.flash(vehicle.fuel > 0 ? '上车 · 还有点油' : '上车 · 油箱是空的');
-    return;
-  }
-  const sign = world.getNearestSign(player.position, 5.2);
-  if (sign) openSign(sign);
 }
 
 function tryReadSign() {
@@ -987,25 +1089,14 @@ function animate() {
 
   if (!started || paused || reading) {
     hud.setPrompt(null);
-  } else if (player.car) {
-    const pump = world.getNearestPump(player.position, 7);
-    if (pump && player.fuelLevel < 0.999) hud.setPrompt('加油');
-    else if (player.car.speed < 1.5) hud.setPrompt('下车');
-    else hud.setPrompt(null);
   } else {
-    const vehicle = world.getNearestVehicle(player.position, 3.6);
-    const nearSign = world.getNearestSign(player.position, 5.2);
-    if (vehicle) {
-      hud.setPrompt(vehicle.fuel > 0 ? '上车' : '上车（没油）');
-    } else if (nearSign) {
-      hud.setPrompt(hud.readSet.has(nearSign.worldKey) ? '再看一眼路牌' : '读一读路牌');
-    } else {
-      hud.setPrompt(null);
-    }
+    const action = currentAction();
+    hud.setPrompt(action ? actionLabel(action) : null);
   }
 
   if (started) hud.update(player, world, dt);
   hud.setFuel(player.fuelLevel);
+  hud.setBarrels(player.barrels);
   renderer.render(scene, camera);
 }
 

@@ -39,12 +39,12 @@ export const SPRINT_SPEED = 9.2;
 export const DEFAULT_SEED = 19470613;
 
 // Driving. The county is measured in the same units as everything else: one
-// "coordinate unit" is one metre of road. A full tank carries a car 1600 m,
-// abandoned cars are 4800 m apart on average, and a filling station turns up
-// every 4096 m — so a driver who runs dry walks the last stretch, and the two
-// numbers are tuned in one place.
-export const FUEL_RANGE = 1600;
-export const FUEL_MAX = 1600;
+// "coordinate unit" is one metre of road. One refuel — a pump or a full barrel
+// — carries a car 4000 m (4 km); abandoned cars are 4800 m apart on average,
+// and a filling station turns up every 4096 m, so a driver who runs dry walks
+// the last stretch, and the numbers are tuned in one place.
+export const FUEL_RANGE = 4000;
+export const FUEL_MAX = 4000;
 export const VEHICLE_SPACING = 4800;
 export const STATION_SPACING = 4096;
 export const CAR_MAX_SPEED = 19;

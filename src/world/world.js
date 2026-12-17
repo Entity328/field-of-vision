@@ -22,7 +22,17 @@ import { buildRoadsideFurniture } from './roadside.js';
 import { mergeStaticMeshes } from './meshkit.js';
 import { buildFarmstead, houseInterior } from './houses.js';
 import { buildSignpost, makeSignSite } from './signs.js';
-import { buildStation, buildVehicle, CAR_BOX, pumpPoints } from './vehicles.js';
+import {
+  buildStation,
+  buildVehicle,
+  CAR_BOX,
+  pumpPoints,
+  buildFuelBarrel,
+  barrelPoints,
+  shopRoom,
+  STATION_APRON,
+  FUEL_BARREL_HEIGHT,
+} from './vehicles.js';
 import { SIGN_CONFIG } from './phrases.js';
 import { buildVegetation, createVegetationAssets } from './vegetation.js';
 import { Landform, PORTAL_CAP, PORTAL_CUT_HALF, PORTAL_INNER, PORTAL_OUTER, setActiveLandform } from './landform.js';
@@ -67,6 +77,12 @@ export class World {
     this.padCache = new Map();
     this.vehiclePlanCache = new Map();
     this.stationPlanCache = new Map();
+    // Cars the walker has driven. A car leaves its chunk when it is taken and
+    // is never put back: a driven car can end up 4 km from the chunk that built
+    // it, and that chunk may not even be loaded when it is parked. These two
+    // sets are how a car stays findable and solid wherever it is left.
+    this.roamingVehicles = new Set();
+    this.roamingKeys = new Set();
     this.avoidCache = new Map();
     this.colliderScratch = [];
     // The streaming scan only changes work when the walker enters a new 64 m
@@ -377,6 +393,15 @@ export class World {
           ceiling: site.y + room.ceiling,
         };
       }
+      // The shop at a filling station is a roofed room too, set back from the
+      // station's own centre, so its box is checked in the station's frame.
+      for (const station of chunk.stations) {
+        if (Math.abs(x - station.x) > 12 || Math.abs(z - station.z) > 12) continue;
+        const room = shopRoom(station);
+        const local = localOf(room, x, z);
+        if (Math.abs(local.x) > room.halfW || Math.abs(local.z) > room.halfD) continue;
+        return room;
+      }
     }
     return null;
   }
@@ -593,6 +618,9 @@ export class World {
           yaw: roadAngle(base) + side * (Math.PI / 2) + Math.PI / 2,
           radius: 11,
           fuel: FUEL_RANGE,
+          // One to three empty drums per station, fixed by the site's seed:
+          // the row is part of the station, not a per-visit roll.
+          barrels: 1 + Math.floor(rng() * 3),
           worldKey: `station:${Math.floor(base)}:${side}`,
         });
         break;
@@ -791,10 +819,40 @@ export class World {
       const stationGroup = buildStation(plan, this.materials, addCollider, addFloor);
       mergeStaticMeshes(stationGroup);
       group.add(stationGroup);
-      stations.push({ ...plan, group: stationGroup, pumps: pumpPoints(plan) });
+      // Fuel drums are their own objects, never merged into the station: one
+      // drum is picked up and carried off without the forecourt noticing.
+      const barrels = [];
+      barrelPoints(plan, plan.barrels ?? 0).forEach((spot, i) => {
+        const barrelGroup = buildFuelBarrel(this.materials);
+        barrelGroup.position.set(spot.x, plan.y + STATION_APRON, spot.z);
+        barrelGroup.rotation.y = i * 0.7;
+        mergeStaticMeshes(barrelGroup);
+        group.add(barrelGroup);
+        const collider = {
+          x: spot.x,
+          z: spot.z,
+          radius: 0.34,
+          minY: plan.y,
+          maxY: plan.y + STATION_APRON + FUEL_BARREL_HEIGHT + 0.1,
+        };
+        addCollider(collider);
+        barrels.push({
+          x: spot.x,
+          z: spot.z,
+          y: plan.y + STATION_APRON,
+          group: barrelGroup,
+          collider,
+          station: plan.worldKey,
+          taken: false,
+        });
+      });
+      stations.push({ ...plan, group: stationGroup, pumps: pumpPoints(plan), barrels });
     }
     const vehicles = [];
     for (const plan of this.getVehiclePlans(index)) {
+      // A car the walker drove away is out on the road somewhere; its plan spot
+      // stays empty instead of growing a second copy of the same car.
+      if (this.roamingKeys.has(plan.worldKey)) continue;
       const carGroup = buildVehicle(plan, this.materials);
       mergeStaticMeshes(carGroup);
       group.add(carGroup);
@@ -811,6 +869,15 @@ export class World {
       };
       addCollider(collider);
       vehicles.push({ ...plan, group: carGroup, collider });
+    }
+
+    // Driven cars standing in this chunk get their collider back: the chunk
+    // they were parked in may have unloaded since.
+    for (const vehicle of this.roamingVehicles) {
+      if (Math.floor(vehicle.z / CHUNK_LENGTH) === index) {
+        vehicle.colliderChunk = null;
+        this.registerVehicleCollider(vehicle);
+      }
     }
 
     const signPlans = this.getSignPlans(index);
@@ -850,6 +917,12 @@ export class World {
   disposeRoadChunk(chunk) {
     disposeGroup(this.root, chunk.group);
     this.roadChunks.delete(chunk.index);
+    // A driven car's collider lives in whatever chunk it is standing in. The
+    // collider itself is the car's, not the chunk's, so it survives; it is just
+    // re-registered when that chunk is built again.
+    for (const vehicle of this.roamingVehicles) {
+      if (vehicle.colliderChunk === chunk.index) vehicle.colliderChunk = null;
+    }
   }
 
   // ------------------------------------------------------------------- land
@@ -1062,16 +1135,25 @@ export class World {
    * may unload while the car drives on) and its parking collider goes with it.
    */
   takeVehicle(vehicle) {
-    const chunk = this.roadChunks.get(Math.floor(vehicle.z / CHUNK_LENGTH));
-    if (chunk) {
-      const at = chunk.colliders.indexOf(vehicle.collider);
-      if (at >= 0) chunk.colliders.splice(at, 1);
-    }
+    this.unregisterVehicleCollider(vehicle);
     this.root.attach(vehicle.group);
+    this.markRoaming(vehicle);
     return vehicle;
   }
 
-  /** Parks a car where it was stopped and gives it a collider again. */
+  /**
+   * Parks a car where it was stopped and makes it solid again.
+   *
+   * The car does not go back into a chunk group. It was taken out of one
+   * because that chunk may unload while it drives; on the way back it can be
+   * a kilometre or four away from the chunk that built it, and the chunk it is
+   * actually standing in may not be built yet (a `/tp-store`, a fast drive,
+   * the first frame after a jump). Putting the group back into "its" chunk
+   * would leave a car nobody can find or touch — that was the bug where a car
+   * refuelled with a drum could not be entered again after getting out. It
+   * stays under the world root instead, and only its collider is registered
+   * with whichever chunk it happens to be standing in.
+   */
   parkVehicle(vehicle, x, z, y, yaw) {
     vehicle.x = x;
     vehicle.z = z;
@@ -1089,28 +1171,63 @@ export class World {
       minY: y,
       maxY: y + CAR_BOX.height,
     };
-    const chunk = this.roadChunks.get(Math.floor(z / CHUNK_LENGTH));
-    if (chunk) {
-      chunk.colliders.push(vehicle.collider);
-      chunk.group.add(vehicle.group);
-      vehicle.group.position.set(x, y, z);
-    }
+    this.root.attach(vehicle.group);
+    this.markRoaming(vehicle);
+    this.registerVehicleCollider(vehicle);
   }
 
-  /** The nearest parked car within `maxDistance`, from the loaded chunks. */
+  /** Remembers that this car is out on the road rather than at its plan spot. */
+  markRoaming(vehicle) {
+    this.roamingVehicles.add(vehicle);
+    this.roamingKeys.add(vehicle.worldKey);
+  }
+
+  /** Puts a driven car's collider in the chunk it is standing in, if that chunk exists. */
+  registerVehicleCollider(vehicle) {
+    const index = Math.floor(vehicle.z / CHUNK_LENGTH);
+    const chunk = this.roadChunks.get(index);
+    if (!chunk) {
+      vehicle.colliderChunk = null;
+      return false;
+    }
+    if (!chunk.colliders.includes(vehicle.collider)) chunk.colliders.push(vehicle.collider);
+    vehicle.colliderChunk = index;
+    return true;
+  }
+
+  /** Takes a driven car's collider back out of whichever chunk holds it. */
+  unregisterVehicleCollider(vehicle) {
+    const index = vehicle.colliderChunk;
+    vehicle.colliderChunk = null;
+    if (index === null || index === undefined) return;
+    const chunk = this.roadChunks.get(index);
+    if (!chunk) return;
+    const at = chunk.colliders.indexOf(vehicle.collider);
+    if (at >= 0) chunk.colliders.splice(at, 1);
+  }
+
+  /**
+   * The nearest parked car within `maxDistance`: the ones still waiting on
+   * their stretch of verge, plus every car the walker has driven and left
+   * somewhere, whichever chunk that is.
+   */
   getNearestVehicle(position, maxDistance = 4.2) {
     let best = null;
     let bestDistance = maxDistance;
+    const consider = (vehicle) => {
+      const distance = Math.hypot(position.x - vehicle.x, position.z - vehicle.z);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = vehicle;
+      }
+    };
     for (const chunk of this.roadChunks.values()) {
       for (const vehicle of chunk.vehicles) {
         if (vehicle.group.parent !== chunk.group) continue;
-        const distance = Math.hypot(position.x - vehicle.x, position.z - vehicle.z);
-        if (distance < bestDistance) {
-          bestDistance = distance;
-          best = vehicle;
-        }
+        consider(vehicle);
       }
     }
+    for (const vehicle of this.roamingVehicles) consider(vehicle);
     return best;
   }
 
@@ -1126,6 +1243,71 @@ export class World {
             bestDistance = distance;
             best = { station, pump, distance };
           }
+        }
+      }
+    }
+    return best;
+  }
+
+  /** The nearest upright fuel drum the walker can pick up. */
+  getNearestBarrel(position, maxDistance = 2.4) {
+    let best = null;
+    let bestDistance = maxDistance;
+    for (const chunk of this.roadChunks.values()) {
+      for (const station of chunk.stations) {
+        for (const barrel of station.barrels) {
+          if (barrel.taken) continue;
+          const distance = Math.hypot(position.x - barrel.x, position.z - barrel.z);
+          if (distance < bestDistance) {
+            bestDistance = distance;
+            best = barrel;
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Picks a drum up: its mesh leaves the render graph, its collider leaves the
+   * chunk, and the record stays marked so nothing offers it again. Streaming
+   * the station out and back in rebuilds the row, which is what "1–3 per
+   * station, fixed" means.
+   */
+  takeBarrel(barrel) {
+    if (!barrel || barrel.taken) return false;
+    barrel.taken = true;
+    barrel.group.parent?.remove(barrel.group);
+    barrel.group.traverse((object) => {
+      if (object.isMesh) object.geometry.dispose();
+    });
+    const chunk = this.roadChunks.get(Math.floor(barrel.z / CHUNK_LENGTH));
+    if (chunk) {
+      const at = chunk.colliders.indexOf(barrel.collider);
+      if (at >= 0) chunk.colliders.splice(at, 1);
+    }
+    return true;
+  }
+
+  /**
+   * The nearest filling station, loaded or not. Stations sit on the same
+   * jittered `STATION_SPACING` grid `getStationPlans()` uses, so only the few
+   * nodes around the walker can hold one; the plan cache answers without
+   * building a chunk. `/tp-store` is the only caller.
+   */
+  getNearestStation(position) {
+    const node = Math.floor(position.z / STATION_SPACING);
+    let best = null;
+    let bestDistance = Infinity;
+    for (let n = node - 2; n <= node + 2; n += 1) {
+      const jitter = STATION_SPACING * (0.15 + hash01(this.seed ^ 0x5c7, n, 17) * 0.7);
+      const z = n * STATION_SPACING + jitter;
+      for (const plan of this.getStationPlans(Math.floor(z / CHUNK_LENGTH))) {
+        if (Math.abs(plan.z - z) > 0.5) continue;
+        const distance = Math.hypot(plan.x - position.x, plan.z - position.z);
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          best = plan;
         }
       }
     }

@@ -43,6 +43,7 @@ export class Hud {
     this.tpAnswer = null;
     this.tpAskTicker = null;
     this.onTeleportPick = null;
+    this.lastBarrelKey = '';
     // The HUD is redrawn every frame; remember the last strings written to the
     // live read-outs so unchanged text does not dirty the layout each frame.
     this.lastHeadingText = '';
@@ -252,6 +253,22 @@ export class Hud {
     if (!node) return;
     node.textContent = name || '离线漫游';
     node.classList.toggle('is-muted', !name);
+  }
+
+  /**
+   * The fuel drums in hand: how many are full and how many are empty. Hidden
+   * while the walker carries none, so a normal walk sees nothing new; the
+   * counts are compared before anything is written, like the other read-outs.
+   */
+  setBarrels({ empty = 0, full = 0 } = {}) {
+    const gauge = this.$('canGauge');
+    if (!gauge) return;
+    const key = `${full}:${empty}`;
+    if (key === this.lastBarrelKey) return;
+    this.lastBarrelKey = key;
+    gauge.classList.toggle('is-hidden', full + empty === 0);
+    this.$('canFull').textContent = String(full);
+    this.$('canEmpty').textContent = String(empty);
   }
 
   setFuel(level) {
@@ -713,6 +730,12 @@ export class Hud {
 
     // Cars and filling stations. Stations are square with a pump bar so a
     // driver can spot one across four kilometres of map; cars are small ticks.
+    const drawCar = (vehicle) => {
+      const x = toX(vehicle.x);
+      const y = toY(vehicle.z);
+      ctx.fillStyle = vehicle.fuel > 0 ? '#b9c4a6' : '#7d8478';
+      ctx.fillRect(x - 1.6, y - 2.6, 3.2, 5.2);
+    };
     for (const chunk of this.chunkList(player)) {
       for (const station of chunk.stations ?? []) {
         if (Math.abs(station.z - pz) > 180 || Math.abs(station.x - px) > 170) continue;
@@ -727,11 +750,15 @@ export class Hud {
       }
       for (const vehicle of chunk.vehicles ?? []) {
         if (Math.abs(vehicle.z - pz) > 180 || Math.abs(vehicle.x - px) > 170) continue;
-        const x = toX(vehicle.x);
-        const y = toY(vehicle.z);
-        ctx.fillStyle = vehicle.fuel > 0 ? '#b9c4a6' : '#7d8478';
-        ctx.fillRect(x - 1.6, y - 2.6, 3.2, 5.2);
+        drawCar(vehicle);
       }
+    }
+    // Cars the walker has driven stay findable: they are not in any chunk any
+    // more, so the map draws them from the world's roaming list instead.
+    for (const vehicle of this.world?.roamingVehicles ?? []) {
+      if (player.car && player.car.vehicle === vehicle) continue;
+      if (Math.abs(vehicle.z - pz) > 180 || Math.abs(vehicle.x - px) > 170) continue;
+      drawCar(vehicle);
     }
 
     // Player triangular heading marker.
