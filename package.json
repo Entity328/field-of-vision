@@ -21,7 +21,8 @@
     "teleporttest": "node scripts/teleporttest.mjs",
     "skysun": "node scripts/skysun.mjs",
     "modeltest": "node scripts/modeltest.mjs",
-    "chattest": "node scripts/chattest.mjs"
+    "chattest": "node scripts/chattest.mjs",
+    "uicheck": "node scripts/uicheck.mjs"
   },
   "devDependencies": {
     "playwright": "^1.65.1",

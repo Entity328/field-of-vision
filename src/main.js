@@ -16,6 +16,7 @@ import { AuthScreen } from './ui/auth.js';
 import { Multiplayer } from './net/multiplayer.js';
 import { logout } from './net/api.js';
 import { RemotePlayers } from './world/remotePlayers.js';
+import { carAction } from './player/actions.js';
 import { loadModelTemplate, instantiate, modelUrl, countTriangles } from './world/models.js';
 import { stationArrivals } from './world/vehicles.js';
 
@@ -764,12 +765,13 @@ function fuelRangeText() {
 function currentAction() {
   if (!player) return null;
   if (player.car) {
-    const pump = player.fuelLevel < 0.999 ? world.getNearestPump(player.position, 7) : null;
-    if (pump) return { kind: 'pump' };
-    if (player.barrels.empty > 0 && world.getNearestPump(player.position, 7)) return { kind: 'fill' };
-    if (player.fuelLevel < 0.999 && player.barrels.full > 0) return { kind: 'drum' };
-    if (player.car.speed < 1.5) return { kind: 'exit' };
-    return null;
+    return carAction({
+      speed: player.car.speed,
+      fuelLevel: player.fuelLevel,
+      full: player.barrels.full,
+      empty: player.barrels.empty,
+      atPump: Boolean(world.getNearestPump(player.position, 7)),
+    });
   }
   const barrel = world.getNearestBarrel(player.position, 2.4);
   if (barrel) return { kind: 'take', barrel };
@@ -814,10 +816,12 @@ function interact() {
     case 'drum':
       if (player.useFullBarrel()) hud.flash(`倒进一桶油 · 还能开 ${fuelRangeText()}`);
       break;
-    case 'exit':
+    case 'exit': {
+      const carried = player.barrels.empty + player.barrels.full;
       player.exitVehicle();
-      hud.flash('下车');
+      hud.flash(carried > 0 ? `下车 · 带着 ${carried} 个油桶` : '下车');
       break;
+    }
     case 'take':
       if (world.takeBarrel(action.barrel) && player.takeEmptyBarrel()) {
         hud.flash('拿起一个空油桶');

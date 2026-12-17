@@ -6,6 +6,8 @@ import {
   PLAYER_EYE,
   PLAYER_RADIUS,
   SPRINT_SPEED,
+  TUNNEL_CROWN,
+  TUNNEL_HALF,
   WALK_SPEED,
 } from '../core/constants.js';
 import { CAR_BOX } from '../world/vehicles.js';
@@ -162,6 +164,10 @@ export class Player {
   }
 
   /** Steps into a parked car; returns false when it has no wheels to speak of. */
+  /**
+   * Sits down in a car. The barrels stay with the walker — they are carried,
+   * not stored — so they must survive both entering and leaving.
+   */
   enterVehicle(vehicle) {
     if (this.car) return false;
     this.world.takeVehicle(vehicle);
@@ -195,6 +201,7 @@ export class Player {
     this.world.parkVehicle(car.vehicle, car.x, car.z, car.y, car.yaw);
     this.car = null;
     this.inputBlocked = false;
+    // `this.barrels` is deliberately untouched: they are in the walker's hands.
     this.position.set(sideX, car.y + PLAYER_EYE, sideZ);
     this.feetY = this.world.surfaceHeight(sideX, sideZ, car.y + 1) + 0.01;
     this.velocity.set(0, 0, 0);
@@ -246,6 +253,20 @@ export class Player {
   get fuelLevel() {
     if (!this.car) return null;
     return MathUtils.clamp(this.car.fuel / this.car.maxFuel, 0, 1);
+  }
+
+  /**
+   * True when a point is inside a tunnel bore. The chase camera must not go
+   * there: the lining is drawn from the inside only, so from behind it the
+   * whole tunnel disappears and the view looks through the mountain.
+   */
+  inBore(x, y, z) {
+    const section = this.world.getSectionAt?.(z);
+    if (!section || section.kind !== 'tunnel') return false;
+    const roadX = this.world.getRoadContext(z).x;
+    if (Math.abs(x - roadX) > TUNNEL_HALF) return false;
+    const deck = this.world.getRoadContext(z).y;
+    return y > deck - 1.2 && y < deck + TUNNEL_CROWN + 0.4;
   }
 
   updateCar(dt) {
@@ -358,16 +379,78 @@ export class Player {
     this.bobAmount = 0;
 
     // Chase camera: behind and above, easing so a jolt never snaps the view.
+    //
+    // The rig is a ray from the car's roof out to where the camera wants to be.
+    // On a steep slope the ideal spot is inside the hill — or behind a tunnel
+    // wall — and a camera that goes there sees the world from inside out: a
+    // wall is a single-sided sheet, so from behind it simply is not drawn and
+    // the view punches through terrain. The ray stops the camera short of the
+    // first thing in the way, and the remaining distance is eased so that
+    // pulling in is quick and letting go is gentle.
     const back = 7.4;
     const height = 3.2;
-    const targetX = car.x + Math.sin(car.yaw) * back;
-    const targetZ = car.z + Math.cos(car.yaw) * back;
-    const targetY = car.y + height;
-    const ease = 1 - Math.exp(-9 * dt);
+    const pivotX = car.x;
+    const pivotZ = car.z;
+    const pivotY = car.y + 1.55;                 // roughly the car's roof
+    const idealX = car.x + Math.sin(car.yaw) * back;
+    const idealZ = car.z + Math.cos(car.yaw) * back;
+    const idealY = car.y + height;
+
+    // How much of the way out to the ideal spot is clear.
+    let reach = 1;
+    const dirX = idealX - pivotX;
+    const dirY = idealY - pivotY;
+    const dirZ = idealZ - pivotZ;
+    const span = Math.hypot(dirX, dirY, dirZ) || 1;
+    const steps = 8;
+    for (let i = 1; i <= steps; i += 1) {
+      const t = i / steps;
+      const px = pivotX + dirX * t;
+      const py = pivotY + dirY * t;
+      const pz = pivotZ + dirZ * t;
+      // Ground: allow a small skin so the camera can skim a crest.
+      const ground = this.world.surfaceHeight(px, pz, py);
+      const roofed = this.inBore(px, py, pz);
+      if (py < ground + 0.45 || roofed) {
+        reach = Math.max(0.18, (i - 1) / steps);
+        break;
+      }
+    }
+
+    const targetX = pivotX + dirX * reach;
+    const targetY = pivotY + dirY * reach;
+    const targetZ = pivotZ + dirZ * reach;
+    // Pulling in must be instant (otherwise the wall is already in the lens),
+    // while easing back out can be slow — hence the different rates.
+    const closing = reach < (this.camReach ?? 1);
+    const ease = 1 - Math.exp(-(closing ? 30 : 6) * dt);
+    this.camReach = (this.camReach ?? 1) + (reach - (this.camReach ?? 1)) * ease;
     this.cameraLift += (1 - this.cameraLift) * ease;
-    const camX = this.camera.position.x + (targetX - this.camera.position.x) * ease;
-    const camY = this.camera.position.y + (targetY - this.camera.position.y) * ease;
-    const camZ = this.camera.position.z + (targetZ - this.camera.position.z) * ease;
+    let camX = this.camera.position.x + (targetX - this.camera.position.x) * ease;
+    let camY = this.camera.position.y + (targetY - this.camera.position.y) * ease;
+    let camZ = this.camera.position.z + (targetZ - this.camera.position.z) * ease;
+    // The easing above follows the *target*, and the target is already pulled
+    // in — but the camera itself lags, and a lagging camera can still be on the
+    // wrong side of a crest it has not caught up with yet. So the final position
+    // is swept too, and clamped to the last clear point on the pivot ray. This
+    // is the guarantee: whatever the easing does, the lens never ends up inside
+    // the ground or inside a tunnel wall.
+    const fixX = camX - pivotX;
+    const fixY = camY - pivotY;
+    const fixZ = camZ - pivotZ;
+    for (let i = 1; i <= steps; i += 1) {
+      const t = i / steps;
+      const px = pivotX + fixX * t;
+      const py = pivotY + fixY * t;
+      const pz = pivotZ + fixZ * t;
+      if (py < this.world.surfaceHeight(px, pz, py) + 0.4 || this.inBore(px, py, pz)) {
+        const safe = Math.max(0.15, (i - 1) / steps);
+        camX = pivotX + fixX * safe;
+        camY = pivotY + fixY * safe;
+        camZ = pivotZ + fixZ * safe;
+        break;
+      }
+    }
     this.camera.position.set(camX, camY, camZ);
     this.camera.lookAt(car.x + forwardX * 9, car.y + 1.5, car.z + forwardZ * 9);
     this.yaw = car.yaw;
