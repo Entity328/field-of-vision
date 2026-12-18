@@ -17,13 +17,14 @@ const STICK_RADIUS = 52;
 const STICK_DEADZONE = 0.16;
 
 export class TouchControls {
-  constructor({ player, onInteract, onPause, onSound, onTeleport, onChat }) {
+  constructor({ player, onInteract, onPause, onSound, onTeleport, onChat, onInventory }) {
     this.player = player;
     this.onInteract = onInteract;
     this.onPause = onPause;
     this.onSound = onSound;
     this.onTeleport = onTeleport;
     this.onChat = onChat;
+    this.onInventory = onInventory;
 
     this.layer = document.getElementById('touchLayer');
     this.hit = document.getElementById('touchStickZone');
@@ -175,6 +176,11 @@ export class TouchControls {
     document.getElementById('touchChat')?.addEventListener('click', (event) => {
       event.preventDefault();
       this.onChat?.();
+    });
+    // Same action as `P`: the bag card.
+    document.getElementById('touchBag')?.addEventListener('click', (event) => {
+      event.preventDefault();
+      this.onInventory?.();
     });
 
     // The prompt pill doubles as the "read the sign" button on touch screens.

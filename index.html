@@ -121,6 +121,22 @@
           <span class="can-slot"><i>空</i><b id="canEmpty">0</b></span>
         </div>
 
+        <!-- The bag. Opened with P (and the 袋 button on a touch screen):
+             weight is the limit, not slots, so every row shows what it weighs
+             and the header shows how full the bag is. -->
+        <aside id="inventory" class="inv is-hidden" aria-label="物品栏">
+          <div class="inv-head">
+            <span>INVENTORY</span>
+            <span id="invWeight">0 / 20 kg</span>
+          </div>
+          <ul id="invList" class="inv-list"></ul>
+          <p id="invEmpty" class="inv-empty">背包是空的。</p>
+          <div class="inv-foot">
+            <span class="only-keyboard"><kbd>P</kbd> 关闭</span>
+            <span class="only-touch">点空白处关闭</span>
+          </div>
+        </aside>
+
         <div id="interactionPrompt" class="interaction is-hidden">
           <kbd class="only-keyboard">E</kbd><span id="promptText">读一读路牌</span>
         </div>
@@ -162,6 +178,7 @@
           <span><kbd>SPACE</kbd> 跳过沟渠</span>
           <span><kbd>T</kbd> 传送</span>
           <span><kbd>ENTER</kbd> 聊天</span>
+          <span><kbd>P</kbd> 物品栏</span>
           <span><kbd>M</kbd> 声音</span>
           <span><kbd>ESC</kbd> 暂停</span>
         </div>
@@ -183,6 +200,7 @@
           <button id="touchJump" class="touch-button" type="button">跳</button>
         </div>
         <div class="touch-top">
+          <button id="touchBag" class="touch-icon" type="button" aria-label="物品栏">袋</button>
           <button id="touchChat" class="touch-icon" type="button" aria-label="聊天">💬</button>
           <button id="touchSound" class="touch-icon" type="button" aria-label="声音开关">♪</button>
           <button id="touchPause" class="touch-icon" type="button" aria-label="暂停">❙❙</button>

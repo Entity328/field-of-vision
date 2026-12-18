@@ -271,6 +271,56 @@ export class Hud {
     this.$('canEmpty').textContent = String(empty);
   }
 
+  // -------------------------------------------------------------- inventory
+
+  /**
+   * The bag card. `entries` is [{ id, name, count, weight }] already shaped by
+   * the caller, so the HUD does not have to know the item catalogue; `weight`
+   * and `capacity` fill the header.
+   */
+  setInventory(entries, weight, capacity) {
+    const list = this.$('invList');
+    if (!list) return;
+    this.invWeight = weight;
+    this.invCapacity = capacity;
+    list.innerHTML = '';
+    for (const entry of entries ?? []) {
+      const row = document.createElement('li');
+      const item = document.createElement('span');
+      item.className = 'inv-item';
+      const name = document.createElement('b');
+      name.textContent = entry.name;
+      item.append(name);
+      if (entry.id) {
+        const id = document.createElement('i');
+        id.textContent = entry.id;
+        item.append(id);
+      }
+      const right = document.createElement('span');
+      const count = document.createElement('span');
+      count.className = 'inv-count';
+      count.textContent = `${entry.count} ×`;
+      const mass = document.createElement('span');
+      mass.className = 'inv-weight';
+      mass.textContent = `${entry.weight} kg`;
+      right.append(count, mass);
+      row.append(item, right);
+      list.append(row);
+    }
+    this.$('invEmpty').classList.toggle('is-hidden', (entries ?? []).length > 0);
+    this.$('invWeight').textContent = `${weight ?? 0} / ${capacity ?? 0} kg`;
+  }
+
+  showInventory() {
+    const card = this.$('inventory');
+    if (!card) return;
+    card.classList.remove('is-hidden');
+  }
+
+  hideInventory() {
+    this.$('inventory')?.classList.add('is-hidden');
+  }
+
   setFuel(level) {
     const gauge = this.$('fuelGauge');
     if (!gauge) return;

@@ -17,7 +17,7 @@ import { Multiplayer } from './net/multiplayer.js';
 import { logout } from './net/api.js';
 import { RemotePlayers } from './world/remotePlayers.js';
 import { carAction } from './player/actions.js';
-import { sanitizeInventory } from './player/inventory.js';
+import { ITEMS, sanitizeInventory } from './player/inventory.js';
 import { loadModelTemplate, instantiate, modelUrl, countTriangles } from './world/models.js';
 import { stationArrivals } from './world/vehicles.js';
 
@@ -336,6 +336,7 @@ function startPlayerAndWorld() {
           player.inputBlocked = true;
         }
       },
+      onInventory: () => toggleInventory(),
     });
   }
   hud.attachWorld(world);
@@ -415,6 +416,7 @@ function handleLockChange(locked) {
     return;
   }
   hud.closeTeleportPicker();
+  closeInventory();
   if (reading || !started) return;
   paused = true;
   player.keys.clear();
@@ -637,6 +639,11 @@ function bindTeleportKeys() {
       toggleTeleportPicker();
       return;
     }
+    if (event.code === 'KeyP') {
+      event.preventDefault();
+      toggleInventory();
+      return;
+    }
     if (!hud.teleportPickerOpen) return;
     if (event.code === 'ArrowUp' || event.code === 'KeyW') {
       event.preventDefault();
@@ -834,6 +841,45 @@ function clearModelPreview() {
   });
   scene.remove(modelPreview);
   modelPreview = null;
+}
+
+// ------------------------------------------------------------- inventory
+// The bag is a card, like the teleport picker and the chat field: the pointer
+// stays locked while walking, so the keyboard is the way in and the touch
+// column has a 袋 button for the same job.
+let inventoryOpen = false;
+// The card only needs redrawing a few times a second: the bag changes on a
+// pickup or a pour, not on a frame.
+let inventoryClock = 0;
+
+/** Rebuilds the bag card from the walker's inventory, if it is on screen. */
+function refreshInventory() {
+  if (!player) return;
+  const entries = [];
+  for (const [id, count] of Object.entries(player.inventory ?? {})) {
+    if (count <= 0) continue;
+    const item = ITEMS[id];
+    entries.push({ id, name: item?.name ?? id, count, weight: item?.weight ?? 0 });
+  }
+  entries.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  hud.setInventory(entries, player.carriedWeight, INVENTORY_MAX_WEIGHT);
+}
+
+function toggleInventory() {
+  if (!player) return;
+  if (inventoryOpen) {
+    closeInventory();
+    return;
+  }
+  inventoryOpen = true;
+  refreshInventory();
+  hud.showInventory();
+}
+
+function closeInventory() {
+  if (!inventoryOpen) return;
+  inventoryOpen = false;
+  hud.hideInventory();
 }
 
 function toggleSound() {
@@ -1207,6 +1253,13 @@ function animate() {
   if (started) hud.update(player, world, dt);
   hud.setFuel(player.fuelLevel);
   hud.setBarrels(player.barrels);
+  if (inventoryOpen) {
+    inventoryClock += dt;
+    if (inventoryClock >= 0.25) {
+      inventoryClock = 0;
+      refreshInventory();
+    }
+  }
   renderer.render(scene, camera);
 }
 
