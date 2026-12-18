@@ -14,6 +14,7 @@
     "tlstest": "node scripts/tlstest.mjs",
     "mkcert": "node scripts/mkcert.mjs",
     "resumetest": "node scripts/resumetest.mjs",
+    "carresume": "node scripts/carresume.mjs",
     "iptest": "node scripts/iptest.mjs",
     "proxytest": "node scripts/proxytest.mjs",
     "push": "node scripts/push-github.mjs",
@@ -22,7 +23,8 @@
     "skysun": "node scripts/skysun.mjs",
     "modeltest": "node scripts/modeltest.mjs",
     "chattest": "node scripts/chattest.mjs",
-    "uicheck": "node scripts/uicheck.mjs"
+    "uicheck": "node scripts/uicheck.mjs",
+    "invtest": "node scripts/invtest.mjs"
   },
   "devDependencies": {
     "playwright": "^1.65.1",

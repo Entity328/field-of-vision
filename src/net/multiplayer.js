@@ -31,6 +31,11 @@ export class Multiplayer {
     this.retry = 0;
     this.timer = null;
     this.queued = null;
+    // The last car record the server was told about, and when: see flush().
+    this.sentCarState = '';
+    this.carStateAt = 0;
+    this.sentInventory = null;
+    this.inventoryAt = 0;
     this.closed = false;
     this.selfId = undefined;
     this.selfAccount = undefined;
@@ -45,6 +50,13 @@ export class Multiplayer {
     socket.addEventListener('open', () => {
       this.retry = 0;
       this.ready = true;
+      // A new socket is a new peer on the server, so the car record it was told
+      // about last time is not there any more: forget what we "already sent"
+      // and publish it again with this connection's first frame.
+      this.sentCarState = '';
+      this.carStateAt = 0;
+      this.sentInventory = null;
+      this.inventoryAt = 0;
       socket.send(JSON.stringify({ t: 'join', seed: this.seed }));
       this.onStatus?.('online');
       // A ping every three seconds; the round trip is the number the menu shows.
@@ -154,24 +166,49 @@ export class Multiplayer {
     return true;
   }
 
-  sendPosition(x, y, z, yaw, car) {
-    this.queued = [x, y, z, yaw, car];
+  /**
+   * Where the walker is, plus — when it is worth saying — which car they are
+   * using and where it stands. The car record is only resent when it changes,
+   * and never more than once a second: while driving, its position *is* the
+   * walker's, so most of it would be the same numbers twice.
+   */
+  sendPosition(x, y, z, yaw, car, carState = null, inventory = null) {
+    this.queued = [x, y, z, yaw, car, carState, inventory];
     this.flush();
   }
 
   flush() {
     if (!this.ready || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
-    const [x, y, z, yaw, car] = this.queued ?? [0, 0, 0, 0, false];
-    this.socket.send(
-      JSON.stringify({
-        t: 'pos',
-        x: Math.round(x * 100) / 100,
-        y: Math.round(y * 100) / 100,
-        z: Math.round(z * 100) / 100,
-        yaw: Math.round(yaw * 1000) / 1000,
-        car: car ? 1 : 0,
-      }),
-    );
+    const [x, y, z, yaw, car, carState, inventory] = this.queued ?? [0, 0, 0, 0, false, null, null];
+    const payload = {
+      t: 'pos',
+      x: Math.round(x * 100) / 100,
+      y: Math.round(y * 100) / 100,
+      z: Math.round(z * 100) / 100,
+      yaw: Math.round(yaw * 1000) / 1000,
+      car: car ? 1 : 0,
+    };
+    if (carState) {
+      const json = JSON.stringify(carState);
+      const now = Date.now();
+      if (json !== this.sentCarState && now - this.carStateAt >= 1000) {
+        this.sentCarState = json;
+        this.carStateAt = now;
+        payload.carState = carState;
+      }
+    }
+    // The bag travels the same way, and just as rarely: it only changes when a
+    // drum is picked up, filled, poured or dropped.
+    if (inventory) {
+      const json = JSON.stringify(inventory);
+      const now = Date.now();
+      if (json !== this.sentInventory && now - this.inventoryAt >= 1000) {
+        this.sentInventory = json;
+        this.inventoryAt = now;
+        payload.inventory = inventory;
+      }
+    }
+    this.socket.send(JSON.stringify(payload));
   }
 
   disconnect() {

@@ -47,7 +47,14 @@ export const FUEL_RANGE = 4000;
 export const FUEL_MAX = 4000;
 export const VEHICLE_SPACING = 4800;
 export const STATION_SPACING = 4096;
-export const CAR_MAX_SPEED = 19;
+export const CAR_MAX_SPEED = 28; // m/s, about 100 km/h
+
+// The carried inventory. Everything a walker picks up goes in it and every
+// item has a weight; the total is capped, so a field of drums is not a pocket
+// dimension. Oil drums are the only item so far: five kilograms each, and four
+// of them fill the twenty the walker can carry.
+export const INVENTORY_MAX_WEIGHT = 20;
+export const BARREL_WEIGHT = 5;
 export const CAR_REVERSE_SPEED = 5.5;
 
 

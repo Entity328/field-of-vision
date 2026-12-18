@@ -1,6 +1,6 @@
 import './style.css';
 import { ACESFilmicToneMapping, Color, Group, MathUtils, PCFShadowMap, PCFSoftShadowMap, PerspectiveCamera, Raycaster, SRGBColorSpace, Scene, Timer, Vector2, WebGLRenderer } from 'three';
-import { DEFAULT_SEED, CHUNK_LENGTH, FUEL_RANGE, PLAYER_EYE } from './core/constants.js';
+import { DEFAULT_SEED, CHUNK_LENGTH, FUEL_RANGE, PLAYER_EYE, BARREL_WEIGHT, INVENTORY_MAX_WEIGHT } from './core/constants.js';
 import { stringToSeed } from './core/random.js';
 import { World } from './world/world.js';
 import { Environment } from './world/environment.js';
@@ -17,6 +17,7 @@ import { Multiplayer } from './net/multiplayer.js';
 import { logout } from './net/api.js';
 import { RemotePlayers } from './world/remotePlayers.js';
 import { carAction } from './player/actions.js';
+import { sanitizeInventory } from './player/inventory.js';
 import { loadModelTemplate, instantiate, modelUrl, countTriangles } from './world/models.js';
 import { stationArrivals } from './world/vehicles.js';
 
@@ -177,6 +178,93 @@ async function loadFonts() {
 }
 
 /**
+ * The drums in hand are the walker's, not the county's, so they outlive a
+ * refresh: a JSON line in localStorage under this seed, next to the "signs I
+ * have read" list. Coming back to the game is the same walker carrying the
+ * same drums — only the position comes from the server.
+ */
+/**
+ * The bag as the server remembers it for this county.
+ *
+ * It used to live in localStorage, which meant it only survived a failed walk
+ * on the same browser. Now it is a column on the account's position record:
+ * the walker's own drums, kept where the walker is kept.
+ */
+function savedInventory() {
+  const resume = account?.resume;
+  if (!resume || String(resume.seed) !== String(seed)) return null;
+  return resume.inventory ?? null;
+}
+
+/**
+ * The car this account has been using, once the walker has got out of it.
+ *
+ * A car belongs to the county, but the spot it stands on is the result of a
+ * walk: the car was generated on a verge somewhere and then driven. That spot
+ * is therefore saved next to the walker's own position, by the server (see
+ * `positions.car_state` in store.mjs), and not with the county's seed.
+ */
+let parkedVehicle = null;
+
+/**
+ * What the server should keep about that car: which one, where it stands, and
+ * how much is left in the tank. While the walker is sitting in it the car's
+ * spot *is* the walker's, and the server fills those numbers in itself.
+ */
+function carStateForServer() {
+  if (!player) return null;
+  const driven = player.car;
+  const vehicle = driven ? driven.vehicle : parkedVehicle;
+  if (!vehicle || typeof vehicle.worldKey !== 'string') return null;
+  const x = driven ? driven.x : vehicle.x;
+  const y = driven ? driven.y : vehicle.y;
+  const z = driven ? driven.z : vehicle.z;
+  const fuel = driven ? driven.fuel : vehicle.fuel;
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+  return {
+    worldKey: vehicle.worldKey,
+    x,
+    y,
+    z,
+    yaw: driven ? driven.yaw : vehicle.yaw,
+    // Whole metres: the tank drains by the metre driven, and a number that
+    // changes every frame is a payload that changes every frame.
+    fuel: Number.isFinite(fuel) ? Math.max(0, Math.round(fuel)) : 0,
+    color: vehicle.color,
+    abandoned: Boolean(vehicle.abandoned),
+    driving: Boolean(driven),
+  };
+}
+
+/** The saved car record for this county, if it belongs to the seed being loaded. */
+function savedCarState() {
+  const resume = account?.resume;
+  if (!resume || String(resume.seed) !== String(seed)) return null;
+  return resume.carState ?? null;
+}
+
+/**
+ * Brings the walker's car back to the spot they left it at.
+ *
+ * The county is generated from its seed, so a car saved at (x, z) is exactly
+ * where it belongs this time: its plan spot stays empty and it is parked where
+ * the record says. If the walker left while sitting in it, they come back in
+ * the driving seat — the walker is put down on the same coordinates, so the
+ * alternative is standing inside the car you cannot see.
+ */
+function restoreCar() {
+  const record = savedCarState();
+  if (!record) return null;
+  const vehicle = world.restoreVehicle(record);
+  if (!vehicle) return null;
+  parkedVehicle = vehicle;
+  const resumed = resumePoint();
+  const distance = Math.hypot(player.position.x - vehicle.x, player.position.z - vehicle.z);
+  if (resumed && record.driving && distance < 5) player.enterVehicle(vehicle);
+  return vehicle;
+}
+
+/**
  * Puts the walker back where this account last left this county.
  *
  * The server answers every sign-in with `resume`, a position it recorded when
@@ -214,10 +302,14 @@ function startPlayerAndWorld() {
     onLockChange: handleLockChange,
   });
   player.setSpawn(spawn);
+  player.inventory = sanitizeInventory(savedInventory());
   if (resumed && Number.isFinite(resumed.yaw)) {
     player.yaw = resumed.yaw;
     player.camera.rotation.set(player.pitch, player.yaw, 0);
   }
+  // Before a single chunk is built, so the county never grows a second copy of
+  // a car on its plan spot.
+  restoreCar();
   player.onFootstep = (data) => ambience.footstep(data);
   player.touchMode = IS_TOUCH;
   if (IS_TOUCH) {
@@ -811,20 +903,31 @@ function interact() {
       hud.flash(`加满了 · 还能开 ${fuelRangeText()}`);
       break;
     case 'fill':
-      if (player.fillBarrel()) hud.flash('接满一桶油');
+      if (player.fillBarrel()) {
+        hud.flash('接满一桶油');
+      }
       break;
     case 'drum':
-      if (player.useFullBarrel()) hud.flash(`倒进一桶油 · 还能开 ${fuelRangeText()}`);
+      if (player.useFullBarrel()) {
+        hud.flash(`倒进一桶油 · 还能开 ${fuelRangeText()}`);
+      }
       break;
     case 'exit': {
       const carried = player.barrels.empty + player.barrels.full;
-      player.exitVehicle();
+      const left = player.exitVehicle();
+      if (left) parkedVehicle = left.vehicle;
       hud.flash(carried > 0 ? `下车 · 带着 ${carried} 个油桶` : '下车');
       break;
     }
     case 'take':
+      // Check room before touching the world: a barrel that cannot be carried
+      // must not be lifted off the forecourt either, or it would vanish.
+      if (player.freeWeight < BARREL_WEIGHT) {
+        hud.flash(`拿不下了 · 已背 ${player.carriedWeight}/${INVENTORY_MAX_WEIGHT} kg`);
+        break;
+      }
       if (world.takeBarrel(action.barrel) && player.takeEmptyBarrel()) {
-        hud.flash('拿起一个空油桶');
+        hud.flash(`拿起一个空油桶 · ${player.inventory.barrel_empty + player.inventory.barrel_full} 桶 / ${player.carriedWeight} kg`);
       }
       break;
     case 'enter':
@@ -918,6 +1021,7 @@ async function boot() {
   environment = new Environment(scene, {
     lowEnd: LOW_END,
     mountains: params.get('mountains') === '1' || undefined,
+    time: params.get('time'),
   });
   setLoading(0.14, '把地形压平在公路两侧…');
   await waitForFrame();
@@ -1075,6 +1179,8 @@ function animate() {
       player.position.z,
       player.yaw,
       Boolean(player.car),
+      carStateForServer(),
+      player.inventory,
     );
   }
   remotePlayers?.update(dt);
@@ -1185,6 +1291,31 @@ boot()
           camera.rotation.set(tilt, heading, 0);
           hud.updateBiome(world.getDominantBiome(z), world, z);
           return { yaw: heading, pitch: tilt };
+        },
+        /**
+         * Colours of a few pixels of one freshly drawn frame, in CSS pixels from
+         * the top-left. The day/night self-check compares the same points at
+         * noon and at midnight to prove that the sky changed and the county did
+         * not — no screenshot needed.
+         */
+        samplePixels(points) {
+          renderer.render(scene, camera);
+          const gl = renderer.getContext();
+          const buffer = new Uint8Array(4);
+          const ratio = renderer.getPixelRatio();
+          const height = renderer.domElement.height;
+          return points.map(([x, y]) => {
+            gl.readPixels(
+              Math.round(x * ratio),
+              height - 1 - Math.round(y * ratio),
+              1,
+              1,
+              gl.RGBA,
+              gl.UNSIGNED_BYTE,
+              buffer,
+            );
+            return [buffer[0], buffer[1], buffer[2]];
+          });
         },
         /** Summary of the structures around a region, handy for scripting shots. */
         structuresNear(startRegion = 0, count = 6) {

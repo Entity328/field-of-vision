@@ -87,11 +87,11 @@ await page.waitForFunction(() => {
   return !start.classList.contains('is-hidden') || !auth.classList.contains('is-hidden');
 }, null, { timeout: 240000 });
 if (await page.evaluate(() => !document.getElementById('authScreen').classList.contains('is-hidden'))) {
-  await page.tap('#authOffline').catch(() => {});
+  await page.evaluate(() => document.getElementById('authOffline')?.click());
 }
 await page.waitForFunction(() => !document.getElementById('startScreen').classList.contains('is-hidden'), null, { timeout: 240000 });
 await page.waitForFunction(() => window.__wheatfield, null, { timeout: 240000 });
-await page.tap('#startButton');
+await page.evaluate(() => document.getElementById('startButton').click());
 await page.waitForFunction(() => {
   const s = getComputedStyle(document.getElementById('hud'));
   return s.visibility === 'visible' && Number(s.opacity) > 0.9;
@@ -99,8 +99,12 @@ await page.waitForFunction(() => {
 
 // ------------------------------------------------------------ shut doors
 // An open door was a thin panel rotated 0.42 rad out of the right side, so it
-// stuck ~0.4 m past the 1.86 m body. The bodies are merged per material, so the
-// hull width is what is measured: anything wider than the body is a door ajar.
+// stuck ~0.4 m past the 1.86 m body and made the paint bucket asymmetric. The
+// bodies are merged per material, so what is measured is the widest bucket:
+// the paint bucket is the body, cabin and sills — and the open door was
+// painted too, so it is the bucket that proves the doors are shut. Tyres are
+// ignored in the width test (wheels legitimately stick out past the body), and
+// a bucket that is not centred on the car's own axis is a panel sticking out.
 await page.evaluate(() => window.__wheatfield.teleport(2566, 1.6));
 await page.waitForFunction(() => {
   const { world, player } = window.__wheatfield;
@@ -108,24 +112,41 @@ await page.waitForFunction(() => {
 }, null, { timeout: 120000 });
 const hull = await page.evaluate(() => {
   const { world } = window.__wheatfield;
-  let widest = { x: 0, car: null };
+  let widest = { x: 0, car: null, off: 0, abandoned: null };
   let cars = 0;
   for (const chunk of world.roadChunks.values()) {
     for (const vehicle of chunk.vehicles) {
       cars += 1;
       for (const child of vehicle.group.children) {
         if (!child.isMesh || !child.geometry) continue;
+        // Tyres are the dark bucket, and wheels legitimately stick out past
+        // the 1.86 m body — so they are excluded. Everything else (body,
+        // cabin, sills, and the open door that used to be here) is the painted
+        // hull: that is the bucket that proves the doors are shut.
+        const color = child.material?.color;
+        if (!color) continue;
+        const lum = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
+        if (lum < 0.15) continue;
         child.geometry.computeBoundingBox();
         const box = child.geometry.boundingBox;
         const width = box.max.x - box.min.x;
-        if (width > widest.x) widest = { x: +width.toFixed(2), car: vehicle.worldKey, abandoned: vehicle.abandoned };
+        if (width > widest.x) {
+          widest = {
+            x: +width.toFixed(2),
+            car: vehicle.worldKey,
+            off: +Math.abs((box.min.x + box.max.x) / 2).toFixed(3),
+            abandoned: vehicle.abandoned,
+          };
+        }
       }
     }
   }
   return { cars, widest };
 });
 console.log('hull', JSON.stringify(hull));
-ok('门口没有开着的车（车身最宽 1.86 m）', hull.cars > 0 && hull.widest.x <= 1.95, `最宽 ${hull.widest.x} m，${hull.cars} 辆车`);
+ok('门口没有开着的车（车身最宽 1.86 m、左右对称）',
+  hull.cars > 0 && hull.widest.x <= 1.92 && hull.widest.off <= 0.05,
+  `最宽 ${hull.widest.x} m，偏心 ${hull.widest.off} m，${hull.cars} 辆车`);
 
 // ------------------------------------------------- take the car and fill it
 // A drum first: filled at the station, poured into the car later.

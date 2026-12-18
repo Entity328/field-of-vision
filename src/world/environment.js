@@ -29,6 +29,23 @@ const PRESET_COLORS = Object.fromEntries(
   ]),
 );
 
+// One full day and night takes half an hour of walking. The clock starts at
+// noon so that a new walker sees the county lit exactly as it was tuned;
+// midnight arrives after a quarter of an hour and noon comes back after thirty.
+export const DAY_CYCLE_SECONDS = 30 * 60;
+
+// The sky dims toward these, and only the sky: the sun, the hemisphere light
+// and every material keep the colours and the brightness they always had, so
+// wheat stays golden at midnight. Fog is tinted with the sky because it is the
+// same air — leaving it daylight-blue under a dark sky draws a bright band at
+// the horizon — and it is the only thing outside the sky dome that moves.
+const NIGHT_SKY = {
+  top: new Color(0x060d1c),
+  horizon: new Color(0x121d33),
+  fog: new Color(0x101a2b),
+  cloud: new Color(0x3b4457),
+};
+
 // The ring of cones on the skyline is a stand-in horizon for the far edge of
 // the county. The streamed terrain fills the horizon on its own now, so the
 // ring is off by default; set this to true (or load with ?mountains=1) to bring
@@ -176,7 +193,7 @@ function createMountainRing() {
 }
 
 export class Environment {
-  constructor(scene, { lowEnd = false, mountains = FAR_MOUNTAINS } = {}) {
+  constructor(scene, { lowEnd = false, mountains = FAR_MOUNTAINS, time = null } = {}) {
     this.scene = scene;
     this.weights = { wheat: 1, desert: 0, snow: 0, plains: 0 };
     this.smoothedWeights = { wheat: 1, desert: 0, snow: 0, plains: 0 };
@@ -262,13 +279,35 @@ export class Environment {
       const width = 95 + rng() * 160;
       sprite.scale.set(width, width * (0.28 + rng() * 0.1), 1);
       this.cloudGroup.add(sprite);
-      this.clouds.push({ sprite, drift: 0.35 + rng() * 0.6, baseOpacity: material.opacity });
+      this.clouds.push({ sprite, drift: 0.35 + rng() * 0.6, baseOpacity: material.opacity, baseColor: material.color.clone() });
     }
     scene.add(this.cloudGroup);
 
     this.createSnow();
     this.createDust();
     this.elapsed = 0;
+    this.daySeconds = 0;
+    // `?time=0.5` (or anything in 0..1) opens the county at that hour instead
+    // of noon: 0 noon, 0.25 dusk, 0.5 midnight, 0.75 dawn.
+    const start = Number(time);
+    if (time !== null && Number.isFinite(start)) this.setTimeOfDay(start);
+  }
+
+  /** Where the clock is in the cycle: 0 noon, 0.5 midnight. */
+  get timeOfDay() {
+    return this.daySeconds / DAY_CYCLE_SECONDS;
+  }
+
+  /** Jump the sky to a fraction of the cycle; 0.5 is midnight. */
+  setTimeOfDay(fraction) {
+    const wrapped = ((Number(fraction) % 1) + 1) % 1;
+    this.daySeconds = Number.isFinite(wrapped) ? wrapped * DAY_CYCLE_SECONDS : 0;
+  }
+
+  /** 0 under a noon sun, 1 at midnight, eased through dusk and dawn. */
+  nightFactor() {
+    const sunHeight = Math.cos(this.timeOfDay * Math.PI * 2);
+    return smoothstep(0.18, -0.22, sunHeight);
   }
 
   createSnow() {
@@ -329,6 +368,7 @@ export class Environment {
 
   update(dt, time, camera, biomeWeights, shelter = null) {
     this.elapsed += dt;
+    this.daySeconds = (this.daySeconds + dt) % DAY_CYCLE_SECONDS;
     const smoothing = 1 - Math.exp(-1.4 * dt);
     for (const key of WEIGHT_KEYS) {
       this.smoothedWeights[key] += ((biomeWeights[key] ?? 0) - this.smoothedWeights[key]) * smoothing;
@@ -362,7 +402,15 @@ export class Environment {
     // clouds out (smoothstep 0.25..0.7 of the snow weight), so the disc
     // disappears exactly when the overcast arrives.
     const overcast = smoothstep(0.25, 0.7, w.snow);
-    this.skyUniforms.sunVisibility.value = (1 - w.snow * 0.9) * (1 - overcast);
+    // Night is a tint on the sky, not a light change: nothing below this line
+    // dims the sun light, the hemisphere light or a single material.
+    const night = this.nightFactor();
+    if (night > 0.0005) {
+      this.topColor.lerp(NIGHT_SKY.top, night);
+      this.horizonColor.lerp(NIGHT_SKY.horizon, night);
+      this.fogColor.lerp(NIGHT_SKY.fog, night);
+    }
+    this.skyUniforms.sunVisibility.value = (1 - w.snow * 0.9) * (1 - overcast) * (1 - night);
     this.scene.fog.color.copy(this.fogColor);
     // A touch more haze than the old 180 m-wide county needed: the county now
     // runs to the horizon, and the far tiles should dissolve before their edge.
@@ -399,6 +447,7 @@ export class Environment {
       const cloud = this.clouds[i];
       const keep = i < 4 ? 1 : Math.max(0, 1 - w.wheat * 1.4);
       cloud.sprite.material.opacity = cloud.baseOpacity * cloudFade * keep * cloudGone;
+      cloud.sprite.material.color.copy(cloud.baseColor).lerp(NIGHT_SKY.cloud, night);
       cloud.sprite.visible = cloud.sprite.material.opacity > 0.02;
       cloud.sprite.position.x += cloud.drift * dt;
       if (cloud.sprite.position.x > 410) cloud.sprite.position.x = -410;

@@ -45,14 +45,14 @@ const waitPrompt = (text) => page.waitForFunction(
   { timeout: 60000 },
 );
 await page.goto(`${BASE}/?touch=1`, { waitUntil: 'domcontentloaded', timeout: 120000 });
-await page.tap('#authOffline');
+await page.evaluate(() => document.getElementById('authOffline').click());
 await page.waitForFunction(
   () => !document.getElementById('startScreen').classList.contains('is-hidden'),
   null,
   { timeout: 240000 },
 );
 await page.waitForFunction(() => window.__wheatfield, null, { timeout: 240000 });
-await page.tap('#startButton');
+await page.evaluate(() => document.getElementById('startButton').click());
 await page.waitForFunction(
   () => {
     const s = getComputedStyle(document.getElementById('hud'));
@@ -445,6 +445,44 @@ const last = await page.evaluate(() => ({ ...window.__wheatfield.player.barrels 
 ok('空桶在加油机处还能再接一次',
   last.empty === 0 && last.full === beforeRefill.full + 1,
   JSON.stringify({ before: beforeRefill, after: last }));
+
+// --------------------------------------------- a refresh keeps the drums
+// Drums are carried, not dropped: leaving the game and coming back must not
+// empty your hands. They live in localStorage under the seed, so a reload is
+// the same walker with the same drums.
+const beforeReload = await page.evaluate(() => ({ ...window.__wheatfield.player.barrels }));
+await page.reload({ waitUntil: 'domcontentloaded', timeout: 120000 });
+await page.waitForFunction(() => {
+  const auth = document.getElementById('authScreen');
+  const start = document.getElementById('startScreen');
+  return !start.classList.contains('is-hidden') || !auth.classList.contains('is-hidden');
+}, null, { timeout: 240000 });
+if (await page.evaluate(() => !document.getElementById('authScreen').classList.contains('is-hidden'))) {
+  await page.evaluate(() => document.getElementById('authOffline')?.click());
+}
+await page.waitForFunction(() => !document.getElementById('startScreen').classList.contains('is-hidden'), null, { timeout: 240000 });
+await page.waitForFunction(() => window.__wheatfield, null, { timeout: 240000 });
+await page.evaluate(() => document.getElementById('startButton').click());
+await page.waitForFunction(() => {
+  const s = getComputedStyle(document.getElementById('hud'));
+  return s.visibility === 'visible' && Number(s.opacity) > 0.9;
+}, null, { timeout: 120000 });
+await page.waitForFunction(
+  (full) => document.getElementById('canFull').textContent === String(full)
+    && !document.getElementById('canGauge').classList.contains('is-hidden'),
+  beforeReload.full,
+  { timeout: 60000 },
+).catch(() => {});
+const restored = await page.evaluate(() => ({
+  ...window.__wheatfield.player.barrels,
+  gauge: !document.getElementById('canGauge').classList.contains('is-hidden'),
+  shown: `${document.getElementById('canFull').textContent}/${document.getElementById('canEmpty').textContent}`,
+}));
+console.log('after reload', JSON.stringify({ beforeReload, restored }));
+ok('刷新后手里的油桶还在', restored.full === beforeReload.full && restored.empty === beforeReload.empty,
+  `${JSON.stringify(beforeReload)} → ${JSON.stringify({ full: restored.full, empty: restored.empty })}`);
+ok('刷新后 HUD 立刻显示这些桶', restored.gauge && restored.shown === `${beforeReload.full}/${beforeReload.empty}`,
+  restored.shown);
 
 console.log('errors', errors.length ? errors.slice(0, 8).join(' | ') : 'none');
 ok('没有报错', errors.length === 0, errors.slice(0, 2).join(' | '));

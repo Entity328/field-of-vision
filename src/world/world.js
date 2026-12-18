@@ -9,6 +9,7 @@ import {
   TUNNEL_CROWN,
   TUNNEL_HALF,
   STATION_SPACING,
+  FUEL_MAX,
   FUEL_RANGE,
   VEHICLE_SPACING,
 } from '../core/constants.js';
@@ -498,8 +499,9 @@ export class World {
     } else {
       for (const side of [-1, 1]) {
         // A farm every kilometre or so is a county; every few hundred metres is
-        // a suburb. This used to be 0.42.
-        const chance = 0.22;
+        // a suburb. This used to be 0.42, then 0.22, and it still read as a
+        // housing estate: it is now about one farm per kilometre and a half.
+        const chance = 0.06;
         if (rng() > chance) continue;
         const z = z0 + 13 + rng() * (CHUNK_LENGTH - 26);
         const offset = 22.5 + rng() * 9.5;
@@ -868,16 +870,12 @@ export class World {
         maxY: plan.y + CAR_BOX.height,
       };
       addCollider(collider);
-      vehicles.push({ ...plan, group: carGroup, collider });
-    }
-
-    // Driven cars standing in this chunk get their collider back: the chunk
-    // they were parked in may have unloaded since.
-    for (const vehicle of this.roamingVehicles) {
-      if (Math.floor(vehicle.z / CHUNK_LENGTH) === index) {
-        vehicle.colliderChunk = null;
-        this.registerVehicleCollider(vehicle);
-      }
+      // Which chunk holds this collider, so taking the car can hand it back.
+      // Without it `unregisterVehicleCollider()` had no index to look in and
+      // the box stayed behind on the verge: an invisible car you walked into,
+      // and — because the car itself probes the world — the car could not be
+      // driven off its own plan spot either.
+      vehicles.push({ ...plan, group: carGroup, collider, colliderChunk: index });
     }
 
     const signPlans = this.getSignPlans(index);
@@ -911,6 +909,22 @@ export class World {
       structures: this.landform.featuresOwnedBy(index).map((f) => ({ kind: f.kind, z0: f.z0, z1: f.z1 })),
     };
     this.roadChunks.set(index, chunk);
+
+    // Driven cars standing in this chunk get their collider back: the chunk
+    // they were parked in may have unloaded since — or may only be arriving
+    // now, which is the case for a car restored on sign-in (it is built before
+    // a single chunk exists). This runs *after* the chunk is registered, or
+    // `registerVehicleCollider()` would look it up and find nothing, leaving
+    // the car see-through until somebody got in and out again. The one being
+    // driven right now has no collider at all — it would be a box around the
+    // driver.
+    for (const vehicle of this.roamingVehicles) {
+      if (vehicle.driving) continue;
+      if (Math.floor(vehicle.z / CHUNK_LENGTH) === index) {
+        vehicle.colliderChunk = null;
+        this.registerVehicleCollider(vehicle);
+      }
+    }
     return chunk;
   }
 
@@ -1137,6 +1151,7 @@ export class World {
   takeVehicle(vehicle) {
     this.unregisterVehicleCollider(vehicle);
     this.root.attach(vehicle.group);
+    vehicle.driving = true;
     this.markRoaming(vehicle);
     return vehicle;
   }
@@ -1159,6 +1174,7 @@ export class World {
     vehicle.z = z;
     vehicle.y = y;
     vehicle.yaw = yaw;
+    vehicle.driving = false;
     vehicle.group.position.set(x, y, z);
     vehicle.group.rotation.set(0, yaw, 0);
     vehicle.collider = {
@@ -1197,13 +1213,64 @@ export class World {
 
   /** Takes a driven car's collider back out of whichever chunk holds it. */
   unregisterVehicleCollider(vehicle) {
-    const index = vehicle.colliderChunk;
+    // A car taken straight off its plan spot used to have no `colliderChunk`
+    // recorded at all, so this returned early and left the box standing on the
+    // verge. The fallback keeps that from coming back: at take time the car is
+    // still standing where its collider is.
+    const index = vehicle.colliderChunk ?? Math.floor(vehicle.z / CHUNK_LENGTH);
     vehicle.colliderChunk = null;
     if (index === null || index === undefined) return;
     const chunk = this.roadChunks.get(index);
     if (!chunk) return;
     const at = chunk.colliders.indexOf(vehicle.collider);
     if (at >= 0) chunk.colliders.splice(at, 1);
+  }
+
+  /**
+   * Rebuilds a car the walker drove, at the spot they left it.
+   *
+   * The county comes out of its seed the same way every time, so the record
+   * only has to say *which* car and where: the plan spot it would otherwise
+   * occupy stays empty (the car is marked roaming before any chunk is built),
+   * and its collider is registered with whatever chunk it ends up standing in.
+   * `record` is the `carState` the server kept next to the walker's position
+   * (see store.mjs) — it is network data, so it is vetted here as well.
+   */
+  restoreVehicle(record) {
+    if (!record || typeof record !== 'object') return null;
+    const key = typeof record.worldKey === 'string' ? record.worldKey : '';
+    if (!/^car:-?\d+:(-?1)$/.test(key)) return null;
+    const x = Number(record.x);
+    const z = Number(record.z);
+    const yaw = Number(record.yaw);
+    if (![x, z].every((v) => Number.isFinite(v) && Math.abs(v) < 1e7)) return null;
+    // The saved height is used as-is: it was measured with the forecourt and
+    // the bridge decks already streaming, and at boot none of them exist yet.
+    const y = Number.isFinite(Number(record.y)) && Math.abs(Number(record.y)) < 1e7
+      ? Number(record.y)
+      : this.surfaceHeight(x, z);
+    const plan = {
+      x,
+      y,
+      z,
+      yaw: Number.isFinite(yaw) ? yaw : 0,
+      color: Number.isFinite(Number(record.color)) ? Math.max(0, Math.floor(Number(record.color))) : 0,
+      abandoned: Boolean(record.abandoned),
+    };
+    const vehicle = {
+      ...plan,
+      worldKey: key,
+      // The tank cannot hold more than a tank, whatever a client says it held.
+      fuel: Number.isFinite(Number(record.fuel))
+        ? Math.max(0, Math.min(FUEL_MAX, Number(record.fuel)))
+        : 0,
+      group: buildVehicle(plan, this.materials),
+      collider: null,
+      colliderChunk: null,
+      driving: false,
+    };
+    this.parkVehicle(vehicle, x, z, y, plan.yaw);
+    return vehicle;
   }
 
   /**
@@ -1227,7 +1294,11 @@ export class World {
         consider(vehicle);
       }
     }
-    for (const vehicle of this.roamingVehicles) consider(vehicle);
+    // A car being driven is not something to walk up to: its position is the
+    // driver's own, and it has no collider in the world to find it by.
+    for (const vehicle of this.roamingVehicles) {
+      if (!vehicle.driving) consider(vehicle);
+    }
     return best;
   }
 

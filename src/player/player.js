@@ -11,6 +11,7 @@ import {
   WALK_SPEED,
 } from '../core/constants.js';
 import { CAR_BOX } from '../world/vehicles.js';
+import { addItem, emptyInventory, removeItem, roomLeft, totalWeight } from './inventory.js';
 
 const FORWARD = new Vector3();
 const RIGHT = new Vector3();
@@ -60,7 +61,7 @@ export class Player {
     this.car = null;
     // Fuel drums in hand. Empty ones are filled at a pump; full ones pour a
     // tank's worth into the car anywhere and come back empty.
-    this.barrels = { empty: 0, full: 0 };
+    this.inventory = emptyInventory();
     this.inputBlocked = false;
     this.cameraLift = 0;
     this.eyeY = null;
@@ -218,10 +219,12 @@ export class Player {
     return true;
   }
 
-  /** Picks up one empty drum at a filling station. */
+  /**
+   * Picks up one empty drum at a filling station. Returns false when the bag
+   * has no room — a drum is five kilograms and the walker carries twenty.
+   */
   takeEmptyBarrel() {
-    this.barrels.empty += 1;
-    return true;
+    return addItem(this.inventory, 'barrel_empty', 1) === 1;
   }
 
   /**
@@ -229,9 +232,8 @@ export class Player {
    * so there is no per-visit limit and nothing to track between calls.
    */
   fillBarrel() {
-    if (this.barrels.empty <= 0) return false;
-    this.barrels.empty -= 1;
-    this.barrels.full += 1;
+    if (removeItem(this.inventory, 'barrel_empty', 1) !== 1) return false;
+    addItem(this.inventory, 'barrel_full', 1);
     return true;
   }
 
@@ -241,12 +243,36 @@ export class Player {
    */
   useFullBarrel() {
     if (!this.car) return false;
-    if (this.barrels.full <= 0) return false;
     if (this.car.fuel >= this.car.maxFuel - 0.5) return false;
-    this.barrels.full -= 1;
-    this.barrels.empty += 1;
+    if (removeItem(this.inventory, 'barrel_full', 1) !== 1) {
+      addItem(this.inventory, 'barrel_full', 1); // put it back: nothing was used
+      return false;
+    }
+    addItem(this.inventory, 'barrel_empty', 1);
     this.car.fuel = this.car.maxFuel;
     return true;
+  }
+
+  /** How much the bag weighs, in kilograms. */
+  get carriedWeight() {
+    return totalWeight(this.inventory);
+  }
+
+  /** How much more fits. */
+  get freeWeight() {
+    return roomLeft(this.inventory);
+  }
+
+  /**
+   * Counts for the HUD and the prompt. Derived, never stored: the bag itself
+   * is the single source of truth, and two numbers that can disagree is how a
+   * drum gets lost.
+   */
+  get barrels() {
+    return {
+      empty: this.inventory.barrel_empty ?? 0,
+      full: this.inventory.barrel_full ?? 0,
+    };
   }
 
   /** 0..1 of whatever is left in the tank, or null while walking. */
@@ -294,8 +320,12 @@ export class Player {
     if (dry && Math.abs(car.speed) < 0.2) car.speed = 0;
 
     // Steering only bites while rolling; a parked car cannot turn on the spot.
+    // The faster it goes, the less of the wheel it gets: 1.35 rad/s is a pleasant
+    // urban turn at 40 km/h and a spin at 100, so the input is scaled away as the
+    // speed climbs.
     const bite = MathUtils.clamp(Math.abs(car.speed) / 6, 0, 1);
-    car.yaw += steerInput * 1.35 * bite * Math.sign(car.speed || 1) * dt;
+    const sharpness = 1 - 0.55 * MathUtils.clamp(Math.abs(car.speed) / CAR_MAX_SPEED, 0, 1);
+    car.yaw += steerInput * 1.35 * sharpness * bite * Math.sign(car.speed || 1) * dt;
 
     const forwardX = -Math.sin(car.yaw);
     const forwardZ = -Math.cos(car.yaw);
@@ -357,10 +387,48 @@ export class Player {
     car.fuel = Math.max(0, car.fuel - travelled);
     car.x = nextX;
     car.z = nextZ;
-    car.y = this.world.surfaceHeight(nextX, nextZ, car.y + 1);
+    // Height: follow the ground like a wheel, not like a teleporter. A car that
+    // jumps straight to `surfaceHeight` snaps down 10 m when it rolls off the
+    // shelf above a tunnel portal, and the fall reads as a cut — the weirder
+    // half is that the shelf is 4 m of portal roof hanging over the road, so
+    // the step is there even though the hill looks continuous. So:
+    //   * a drop of up to a wheel's worth (a kerb, a slope) is followed at once;
+    //   * a bigger drop starts a fall: gravity takes over, and the car lands
+    //     when it reaches the surface below.
+    // Going uphill is always followed — the ground pushes the wheels up.
+    const ground = this.world.surfaceHeight(nextX, nextZ, car.y + 1);
+    const step = ground - car.y;
+    if (car.vy === undefined) car.vy = 0;
+    if (step >= -0.35 && step <= 1.2) {
+      // Continuous ground: stay planted, and kill any vertical speed.
+      car.y = ground;
+      car.vy = 0;
+      car.airborne = false;
+    } else if (step > 1.2) {
+      // A wall, not a ramp: the collider sweep above should have stopped this,
+      // but a missed edge must not launch a car into the sky. Take the step.
+      car.y = Math.min(car.y + 8 * dt, ground);
+      car.vy = 0;
+    } else {
+      // Open air below: fall.
+      car.airborne = true;
+      car.vy -= 16.5 * dt;
+      car.y += car.vy * dt;
+      if (car.y <= ground) {
+        car.y = ground;
+        car.vy = 0;
+        car.airborne = false;
+      }
+    }
 
     car.vehicle.group.position.set(car.x, car.y, car.z);
     car.vehicle.group.rotation.y = car.yaw;
+    // The car's own record keeps up with its mesh: the map, the collider
+    // bookkeeping and the saved `carState` all read these, not the group.
+    car.vehicle.x = car.x;
+    car.vehicle.z = car.z;
+    car.vehicle.y = car.y;
+    car.vehicle.yaw = car.yaw;
     // Lean into the turn and pitch with the hills: a car that stays level on a
     // slope looks like a decal.
     const roll = -steerInput * bite * 0.035;

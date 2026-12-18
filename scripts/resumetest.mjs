@@ -114,6 +114,65 @@ try {
   const third = await api(`/api/me?seed=${SEED}`, { cookie });
   ok('再次下线会覆盖旧位置', third.json?.resume?.z === 900.5, JSON.stringify(third.json?.resume));
 
+  // ------------------------------------------------------- the car, too
+  // A driven car's spot is the result of a walk, so it is remembered next to
+  // the walker's position. Two bugs used to live here: the record was never
+  // sent at all (the car went back to its verge), and if it had been, it would
+  // have been the seat's numbers, a second older than the walker's own.
+  const CAR = {
+    worldKey: 'car:2565:-1',
+    x: 12.5, y: -0.25, z: 900.5, yaw: 0.5,
+    fuel: 1234, color: 3, abandoned: false, driving: true,
+  };
+  const walk = async (message) => {
+    const socket = await openSocket({ port, cookie });
+    socket.send({ t: 'join', seed: SEED });
+    await wait(150);
+    socket.send(message);
+    await wait(150);
+    socket.close();
+    await wait(400);
+  };
+
+  // Stale coordinates on purpose: while driving, the walker's own position is
+  // the fresh one, and the car must not be saved a second behind it.
+  await walk({ t: 'pos', x: 40, y: 2, z: 1000.25, yaw: 0.75, car: 1, carState: CAR });
+  const withCar = await api(`/api/me?seed=${SEED}`, { cookie });
+  const car = withCar.json?.resume?.carState;
+  ok('下线后带回车辆记录', Boolean(car), JSON.stringify(car ?? null));
+  ok('车辆记录跟着车走：位置取自动车时的坐标',
+    car?.x === 40 && car?.z === 1000.25 && car?.yaw === 0.75, JSON.stringify(car));
+  ok('车辆记录保留钥匙、油量与状态',
+    car?.worldKey === CAR.worldKey && car?.fuel === CAR.fuel && car?.driving === true, JSON.stringify(car));
+
+  // A record that is not a car is not stored, and does not wipe the good one.
+  await walk({ t: 'pos', x: 41, y: 2, z: 1001.25, yaw: 0.75, car: 1, carState: { worldKey: 'station:0:1', x: 1, z: 2 } });
+  const afterBad = await api(`/api/me?seed=${SEED}`, { cookie });
+  ok('不是车辆的记录不会被存下（旧记录还在）',
+    afterBad.json?.resume?.carState?.worldKey === CAR.worldKey, JSON.stringify(afterBad.json?.resume?.carState));
+
+  // A parked car is taken at its word about where it stands, so that is where
+  // the numbers are checked. (While driving, the walker's own position wins
+  // over the record, so bad numbers there can never reach the table.)
+  await walk({ t: 'pos', x: 42, y: 2, z: 1002.25, yaw: 0.75, car: 0, carState: { ...CAR, x: 'NaN', z: null, driving: false } });
+  const afterNan = await api(`/api/me?seed=${SEED}`, { cookie });
+  ok('坐标不是数字的记录不会被存下',
+    afterNan.json?.resume?.carState?.x === 40, JSON.stringify(afterNan.json?.resume?.carState));
+
+  // On foot the car keeps its own spot: the walker's position is not its own.
+  await walk({
+    t: 'pos', x: 41, y: 2, z: 1001.25, yaw: 0.75, car: 0,
+    carState: { ...CAR, x: 12.5, z: 900.5, yaw: 0.5, driving: false },
+  });
+  const parked = await api(`/api/me?seed=${SEED}`, { cookie });
+  ok('下车后车辆记录是车停的地方，不是人站的地方',
+    parked.json?.resume?.carState?.x === 12.5 && parked.json?.resume?.carState?.driving === false,
+    JSON.stringify(parked.json?.resume?.carState));
+
+  // A second county has its own cars: the record is per seed, like the spot.
+  const other = await api(`/api/me?seed=42`, { cookie });
+  ok('换一个种子没有车辆记录', other.json?.resume === null, JSON.stringify(other.json?.resume ?? null));
+
   console.log(`\n服务器启动输出：\n  ${banner.trim().split('\n').join('\n  ')}`);
 } catch (error) {
   console.error('测试异常：', error.message);

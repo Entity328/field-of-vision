@@ -251,7 +251,20 @@ function resumeFor(accountId, seed) {
   if (!seed) return null;
   const point = store.readPosition(accountId, String(seed).slice(0, 24));
   if (!point) return null;
-  return { seed: String(seed).slice(0, 24), x: point.x, y: point.y, z: point.z, yaw: point.yaw };
+  return {
+    seed: String(seed).slice(0, 24),
+    x: point.x,
+    y: point.y,
+    z: point.z,
+    yaw: point.yaw,
+    // The car the account was using, or null: where it stood and what was left
+    // in the tank. It travels with the position because a car's spot only means
+    // something next to the walk that put it there.
+    carState: point.carState ?? null,
+    // The bag travels with the walker too: drums picked up in a county stay
+    // in the bag, across a refresh, a crash or a change of device.
+    inventory: point.inventory ?? null,
+  };
 }
 
 function currentAccount(request) {
@@ -703,6 +716,20 @@ function attach(peer, account, ip) {
       peer.z = n(message.z);
       peer.yaw = n(message.yaw);
       peer.car = message.car ? 1 : 0;
+      // The car record is only sent when it changes (a car is worth a few
+      // hundred bytes, and its position is the walker's own while driving), so
+      // it is kept on the peer and saved with the position. A record that is
+      // not small and flat is not a car: it is dropped here, and store.mjs
+      // checks every field again before it reaches the table.
+      if (message.carState && typeof message.carState === 'object') {
+        const state = message.carState;
+        if (JSON.stringify(state).length <= 512) peer.carState = state;
+      }
+      // Same idea for the bag: it only travels when it changes, and it is kept
+      // on the peer so the autosave and the disconnect both write it.
+      if (message.inventory && typeof message.inventory === 'object') {
+        if (JSON.stringify(message.inventory).length <= 256) peer.inventory = message.inventory;
+      }
       return;
     }
     // ---------------------------------------------------------- teleporting
@@ -797,7 +824,22 @@ function remember(peer) {
     z: peer.z,
     yaw: peer.yaw,
     car: peer.car,
+    carState: carStateWithPeer(peer),
+    inventory: peer.inventory ?? null,
   });
+}
+
+/**
+ * The car record as it should be saved. While the walker is sitting in the car
+ * its spot *is* the walker's spot, and the walker's numbers are the ones that
+ * arrive eight times a second — so the car is not left behind at wherever it
+ * was up to a second ago on the way to the verge of the road.
+ */
+function carStateWithPeer(peer) {
+  const state = peer.carState;
+  if (!state || typeof state !== 'object') return null;
+  if (!state.driving) return state;
+  return { ...state, x: peer.x, y: peer.y, z: peer.z, yaw: peer.yaw };
 }
 
 function leave(peer) {

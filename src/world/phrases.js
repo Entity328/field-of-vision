@@ -12,8 +12,8 @@
 //   phrases     the pool a signpost draws from; the first entry also opens the
 //               county at the very first sign
 export const SIGN_CONFIG = {
-  chance: 0.16,
-  extraChance: 0.05,
+  chance: 0.07,
+  extraChance: 0.02,
   plates: ['12 MI', '4 MI', '9 MI', '27 MI', '½ MI', '106', 'R-9'],
   phrases: [
     { phrase: '风从麦田来', subtitle: 'WHEATFIELD COUNTY · ROUTE 12' },
