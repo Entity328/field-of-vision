@@ -15,6 +15,7 @@ import { TouchControls } from './ui/touch.js';
 import { AuthScreen } from './ui/auth.js';
 import { Multiplayer } from './net/multiplayer.js';
 import { logout } from './net/api.js';
+import { loadWorldState, saveWorldState } from './net/worldState.js';
 import { RemotePlayers } from './world/remotePlayers.js';
 import { carAction } from './player/actions.js';
 import { ITEMS, sanitizeInventory } from './player/inventory.js';
@@ -236,6 +237,23 @@ function carStateForServer() {
   };
 }
 
+// --------------------------------------------------------------- world file
+// The county keeps its own state (moved cars, drums left at stations) in a
+// world file on the server, one per seed. Changes are queued by World and sent
+// as small patches: on the interaction that caused them, once a second while a
+// car is moving, and when the page is being put away.
+let worldSaveAt = 0;
+
+function flushWorldState() {
+  if (!world || !world.hasWorldChanges()) return false;
+  const patch = world.takeWorldPatch();
+  saveWorldState(seed, patch).then((ok) => {
+    // The server was out of reach: keep the patch and try with the next flush.
+    if (!ok) world.restoreWorldPatch(patch);
+  });
+  return true;
+}
+
 /** The saved car record for this county, if it belongs to the seed being loaded. */
 function savedCarState() {
   const resume = account?.resume;
@@ -258,6 +276,9 @@ function restoreCar() {
   const vehicle = world.restoreVehicle(record);
   if (!vehicle) return null;
   parkedVehicle = vehicle;
+  // An account record from before world files has no entry in the county's
+  // state yet: queue it so the car is pinned where it stands from now on.
+  world.queueVehicle(vehicle);
   const resumed = resumePoint();
   const distance = Math.hypot(player.position.x - vehicle.x, player.position.z - vehicle.z);
   if (resumed && record.driving && distance < 5) player.enterVehicle(vehicle);
@@ -491,6 +512,10 @@ function answerDoor(user) {
 }
 
 async function leaveAccount({ switching }) {
+  // Whatever the walker just did to the county goes out before the socket and
+  // the page go away.
+  if (player?.car && world) world.queueDrivenVehicle(player.car);
+  flushWorldState();
   if (multiplayer) {
     multiplayer.disconnect();
     multiplayer = null;
@@ -542,6 +567,8 @@ function teleportToNearestStore() {
     world.update(at.car.x, at.car.z);
     player.camera.position.set(at.car.x, at.car.y + PLAYER_EYE, at.car.z);
     player.camera.rotation.set(player.pitch, player.yaw, 0);
+    world.queueDrivenVehicle(player.car);
+    flushWorldState();
   } else {
     placePlayerAt(at.walk.x, at.walk.z, at.walk.yaw);
   }
@@ -946,6 +973,8 @@ function interact() {
   switch (action.kind) {
     case 'pump':
       player.refuel();
+      if (player.car) world.queueDrivenVehicle(player.car);
+      flushWorldState();
       hud.flash(`加满了 · 还能开 ${fuelRangeText()}`);
       break;
     case 'fill':
@@ -955,13 +984,19 @@ function interact() {
       break;
     case 'drum':
       if (player.useFullBarrel()) {
+        if (player.car) world.queueDrivenVehicle(player.car);
+        flushWorldState();
         hud.flash(`倒进一桶油 · 还能开 ${fuelRangeText()}`);
       }
       break;
     case 'exit': {
       const carried = player.barrels.empty + player.barrels.full;
       const left = player.exitVehicle();
-      if (left) parkedVehicle = left.vehicle;
+      if (left) {
+        parkedVehicle = left.vehicle;
+        world.queueVehicle(left.vehicle);
+        flushWorldState();
+      }
       hud.flash(carried > 0 ? `下车 · 带着 ${carried} 个油桶` : '下车');
       break;
     }
@@ -973,6 +1008,7 @@ function interact() {
         break;
       }
       if (world.takeBarrel(action.barrel) && player.takeEmptyBarrel()) {
+        flushWorldState();
         hud.flash(`拿起一个空油桶 · ${player.inventory.barrel_empty + player.inventory.barrel_full} 桶 / ${player.carriedWeight} kg`);
       }
       break;
@@ -1086,6 +1122,10 @@ async function boot() {
     world.startZ = startZParam;
     world.startX = roadX(startZParam) + 1.5;
   }
+  // The county's own state (cars off their verge, drums already carried off)
+  // is read before the first chunk is built: a restored car must be marked
+  // roaming before its plan chunk can grow a second copy of it.
+  world.applyWorldState(await loadWorldState(seed));
   startPlayerAndWorld();
   world.loadInitialAround(player.position.z);
   hud.attachWorld(world);
@@ -1152,6 +1192,12 @@ function resizeRenderer() {
 }
 
 window.addEventListener('resize', resizeRenderer);
+// A closed or reloaded tab still gets its last patch out: a parked car, a
+// driven one at the frame it was left on, the drum taken a moment ago.
+window.addEventListener('pagehide', () => {
+  if (player?.car && world) world.queueDrivenVehicle(player.car);
+  flushWorldState();
+});
 // iOS reports the toolbar collapsing only through visualViewport.
 window.visualViewport?.addEventListener('resize', resizeRenderer);
 window.addEventListener('orientationchange', () => setTimeout(resizeRenderer, 220));
@@ -1228,6 +1274,14 @@ function animate() {
       carStateForServer(),
       player.inventory,
     );
+  }
+  // The county's state on a one-second beat: while a car is driven its spot
+  // and tank move every frame, and a parked car only changes when something
+  // happened, so there is nothing to send on frames without a change.
+  if (started && !paused && performance.now() - worldSaveAt >= 1000) {
+    worldSaveAt = performance.now();
+    if (player.car) world.queueDrivenVehicle(player.car);
+    flushWorldState();
   }
   remotePlayers?.update(dt);
   if (modelPreview) modelPreview.rotation.y += dt * 0.55;

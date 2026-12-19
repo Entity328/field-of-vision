@@ -9,7 +9,7 @@
 //   - a station has 1–3 drums, fixed by its seed
 //   - a drum is picked up, filled at a pump again and again, poured into a car
 //     anywhere, and comes back empty
-//   - one refuel is 4000 m (4 km), at a pump and from a drum
+//   - one refuel is 16000 m (16 km), at a pump and from a drum
 //   - /tp-store with a car brings the car too
 import { chromium } from 'playwright';
 
@@ -370,11 +370,11 @@ const carState = await page.evaluate(() => {
   return { maxFuel: player.car.maxFuel, fuel: player.car.fuel };
 });
 console.log('car', JSON.stringify({ ...carState, nearCar }));
-ok('一箱油是 4000 m（4 km）', carState.maxFuel === 4000, `maxFuel=${carState.maxFuel}`);
+ok('一箱油是 16000 m（16 km）', carState.maxFuel === 16000, `maxFuel=${carState.maxFuel}`);
 
 await waitPrompt('用油桶加油');
 await E();
-await page.waitForFunction(() => window.__wheatfield.player.car.fuel >= 3999, null, { timeout: 30000 });
+await page.waitForFunction(() => window.__wheatfield.player.car.fuel >= 15999, null, { timeout: 30000 });
 const poured = await page.evaluate(() => ({
   fuel: window.__wheatfield.player.car.fuel,
   barrels: { ...window.__wheatfield.player.barrels },
@@ -382,7 +382,7 @@ const poured = await page.evaluate(() => ({
   promptHidden: document.getElementById('interactionPrompt').classList.contains('is-hidden'),
 }));
 console.log('poured', JSON.stringify(poured));
-ok('油桶能把车加满，且桶变回空桶', poured.fuel === 4000 && poured.barrels.full === nDrums - 1 && poured.barrels.empty === 1,
+ok('油桶能把车加满，且桶变回空桶', poured.fuel === 16000 && poured.barrels.full === nDrums - 1 && poured.barrels.empty === 1,
   JSON.stringify(poured.barrels));
 
 // -------------------------------------------------- /tp-store with the car
@@ -411,7 +411,7 @@ ok('开车 /tp-store 把车也带过来', Math.abs(carArrival.lx + 6.2) < 0.4 &&
 ok('车停下来，人坐在车里', Math.abs(carArrival.speed) < 0.01 && carArrival.onFoot);
 
 // -------------------------------------------------- pump refuel in the car
-// Park between the pumps, low tank: the pump fills 4 km; then the empty drum
+// Park between the pumps, low tank: the pump fills 16 km; then the empty drum
 // is filled again at the same pump.
 await page.evaluate(() => {
   const { world, player } = window.__wheatfield;
@@ -435,8 +435,8 @@ await page.evaluate(() => {
 });
 await waitPrompt('加油');
 await E();
-await page.waitForFunction(() => window.__wheatfield.player.car.fuel >= 3999, null, { timeout: 30000 });
-ok('加油机把车加满 4000 m', await page.evaluate(() => window.__wheatfield.player.car.fuel === 4000));
+await page.waitForFunction(() => window.__wheatfield.player.car.fuel >= 15999, null, { timeout: 30000 });
+ok('加油机把车加满 16000 m', await page.evaluate(() => window.__wheatfield.player.car.fuel === 16000));
 const beforeRefill = await page.evaluate(() => ({ ...window.__wheatfield.player.barrels }));
 await waitPrompt('接油');
 await E();
@@ -446,43 +446,10 @@ ok('空桶在加油机处还能再接一次',
   last.empty === 0 && last.full === beforeRefill.full + 1,
   JSON.stringify({ before: beforeRefill, after: last }));
 
-// --------------------------------------------- a refresh keeps the drums
-// Drums are carried, not dropped: leaving the game and coming back must not
-// empty your hands. They live in localStorage under the seed, so a reload is
-// the same walker with the same drums.
-const beforeReload = await page.evaluate(() => ({ ...window.__wheatfield.player.barrels }));
-await page.reload({ waitUntil: 'domcontentloaded', timeout: 120000 });
-await page.waitForFunction(() => {
-  const auth = document.getElementById('authScreen');
-  const start = document.getElementById('startScreen');
-  return !start.classList.contains('is-hidden') || !auth.classList.contains('is-hidden');
-}, null, { timeout: 240000 });
-if (await page.evaluate(() => !document.getElementById('authScreen').classList.contains('is-hidden'))) {
-  await page.evaluate(() => document.getElementById('authOffline')?.click());
-}
-await page.waitForFunction(() => !document.getElementById('startScreen').classList.contains('is-hidden'), null, { timeout: 240000 });
-await page.waitForFunction(() => window.__wheatfield, null, { timeout: 240000 });
-await page.evaluate(() => document.getElementById('startButton').click());
-await page.waitForFunction(() => {
-  const s = getComputedStyle(document.getElementById('hud'));
-  return s.visibility === 'visible' && Number(s.opacity) > 0.9;
-}, null, { timeout: 120000 });
-await page.waitForFunction(
-  (full) => document.getElementById('canFull').textContent === String(full)
-    && !document.getElementById('canGauge').classList.contains('is-hidden'),
-  beforeReload.full,
-  { timeout: 60000 },
-).catch(() => {});
-const restored = await page.evaluate(() => ({
-  ...window.__wheatfield.player.barrels,
-  gauge: !document.getElementById('canGauge').classList.contains('is-hidden'),
-  shown: `${document.getElementById('canFull').textContent}/${document.getElementById('canEmpty').textContent}`,
-}));
-console.log('after reload', JSON.stringify({ beforeReload, restored }));
-ok('刷新后手里的油桶还在', restored.full === beforeReload.full && restored.empty === beforeReload.empty,
-  `${JSON.stringify(beforeReload)} → ${JSON.stringify({ full: restored.full, empty: restored.empty })}`);
-ok('刷新后 HUD 立刻显示这些桶', restored.gauge && restored.shown === `${beforeReload.full}/${beforeReload.empty}`,
-  restored.shown);
+// The carried drums are not tested here: this walker is offline (no account),
+// so there is no player row to keep a bag in. Signed-in goods persistence is
+// scripts/invtest.mjs; world-file changes (drums left at a station) are
+// scripts/worldcheck.mjs.
 
 console.log('errors', errors.length ? errors.slice(0, 8).join(' | ') : 'none');
 ok('没有报错', errors.length === 0, errors.slice(0, 2).join(' | '));

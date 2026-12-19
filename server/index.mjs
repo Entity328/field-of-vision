@@ -12,6 +12,7 @@ import { Store } from './store.mjs';
 import { acceptUpgrade, isUpgrade } from './ws.mjs';
 import { tlsOptions, describeTls } from './tls.mjs';
 import { ModelStore, MAX_MODEL_BYTES } from './models.mjs';
+import { WorldStore } from './worlds.mjs';
 import { parseProxyHeader } from './proxyproto.mjs';
 import { createServer as createFrontServer } from 'node:net';
 
@@ -24,6 +25,12 @@ const store = new Store(process.env.WF_DB ?? path.join(root, 'server', 'data', '
 // they belong to accounts, not to the repository.
 const models = new ModelStore(
   process.env.WF_SKINS ?? path.join(root, 'server', 'data', 'skins'),
+);
+// The county's own state (moved cars, emptied drum rows) lives in one JSON
+// file per seed, next to the account database but independent of it: it is
+// shared by everybody walking that seed, signed in or not.
+const worlds = new WorldStore(
+  process.env.WF_WORLDS ?? path.join(root, 'server', 'data', 'worlds'),
 );
 
 const COOKIE = 'wf_session';
@@ -383,6 +390,26 @@ async function handleApi(request, response, url) {
     if (token) store.closeSession(digestToken(token));
     response.setHeader('set-cookie', sessionCookie('', 0, isSecure(request)));
     return json(response, 200, { ok: true });
+  }
+
+  // The world file: what has happened to the cars and the drums of this
+  // county. Reading it needs nothing (the county is the same for everybody);
+  // writing it is a merge of a small patch, vetted key by key in worlds.mjs.
+  if (pathname === '/api/world' && request.method === 'GET') {
+    const seed = String(url.searchParams.get('seed') ?? '').slice(0, 24);
+    if (!seed) return json(response, 400, { error: '缺少 seed' });
+    return json(response, 200, worlds.read(seed));
+  }
+  if (pathname === '/api/world' && request.method === 'POST') {
+    let body;
+    try {
+      body = await readBody(request, 65536);
+    } catch {
+      return json(response, 400, { error: '请求格式不对' });
+    }
+    const seed = String(body?.seed ?? '').slice(0, 24);
+    if (!seed) return json(response, 400, { error: '缺少 seed' });
+    return json(response, 200, worlds.merge(seed, body));
   }
 
   if ((pathname === '/api/register' || pathname === '/api/login') && request.method === 'POST') {

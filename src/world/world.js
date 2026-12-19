@@ -84,6 +84,13 @@ export class World {
     // sets are how a car stays findable and solid wherever it is left.
     this.roamingVehicles = new Set();
     this.roamingKeys = new Set();
+    this.vehiclesByKey = new Map();
+    // The county's own stored state (server/worlds.mjs): drums already carried
+    // off a forecourt, cars driven off their verge. `stationBarrels` is the
+    // count a station builds with where the seed's own count is overridden;
+    // `pendingWorld` is the patch waiting for the next flush to the world file.
+    this.stationBarrels = new Map();
+    this.pendingWorld = { vehicles: {}, stations: {} };
     this.avoidCache = new Map();
     this.colliderScratch = [];
     // The streaming scan only changes work when the walker enters a new 64 m
@@ -824,7 +831,7 @@ export class World {
       // Fuel drums are their own objects, never merged into the station: one
       // drum is picked up and carried off without the forecourt noticing.
       const barrels = [];
-      barrelPoints(plan, plan.barrels ?? 0).forEach((spot, i) => {
+      barrelPoints(plan, this.stationBarrelCount(plan)).forEach((spot, i) => {
         const barrelGroup = buildFuelBarrel(this.materials);
         barrelGroup.position.set(spot.x, plan.y + STATION_APRON, spot.z);
         barrelGroup.rotation.y = i * 0.7;
@@ -1196,6 +1203,96 @@ export class World {
   markRoaming(vehicle) {
     this.roamingVehicles.add(vehicle);
     this.roamingKeys.add(vehicle.worldKey);
+    this.vehiclesByKey.set(vehicle.worldKey, vehicle);
+  }
+
+  /**
+   * Loads the county's stored state before a single chunk is built.
+   *
+   * Stations keep the number of drums the world file says are left, so a row
+   * already emptied does not grow back every time the chunk streams in. Cars
+   * listed there are restored at the spot they were left (their plan spot stays
+   * empty, see `roamingKeys`). `state` comes over HTTP, so every key and value
+   * is checked here again — `restoreVehicle` vets the car side.
+   */
+  applyWorldState(state) {
+    if (!state || typeof state !== 'object') return 0;
+    for (const [key, record] of Object.entries(state.stations ?? {})) {
+      if (typeof key !== 'string' || !/^station:-?\d+:-?1$/.test(key)) continue;
+      const barrels = Number(record?.barrels);
+      if (!Number.isFinite(barrels)) continue;
+      this.stationBarrels.set(key, Math.max(0, Math.min(3, Math.floor(barrels))));
+    }
+    let restored = 0;
+    for (const [key, record] of Object.entries(state.vehicles ?? {})) {
+      if (this.restoreVehicle({ ...record, worldKey: key })) restored += 1;
+    }
+    return restored;
+  }
+
+  /** How many drums stand at a station: the stored count if there is one. */
+  stationBarrelCount(plan) {
+    const saved = this.stationBarrels.get(plan.worldKey);
+    const seeded = plan.barrels ?? 0;
+    return saved === undefined ? seeded : Math.min(seeded, saved);
+  }
+
+  /** Remembers the drums left at a station and queues it for the world file. */
+  setStationBarrels(worldKey, count) {
+    const left = Math.max(0, Math.min(3, Math.floor(count)));
+    this.stationBarrels.set(worldKey, left);
+    this.pendingWorld.stations[worldKey] = { barrels: left };
+  }
+
+  /** The parked state of a car, queued for the world file. */
+  queueVehicle(vehicle) {
+    if (!vehicle || typeof vehicle.worldKey !== 'string') return;
+    this.pendingWorld.vehicles[vehicle.worldKey] = {
+      x: vehicle.x,
+      y: vehicle.y,
+      z: vehicle.z,
+      yaw: vehicle.yaw,
+      fuel: Math.max(0, Math.round(vehicle.fuel ?? 0)),
+      color: vehicle.color ?? 0,
+      abandoned: Boolean(vehicle.abandoned),
+    };
+  }
+
+  /** The state of the car being driven right now (position and tank come from the seat). */
+  queueDrivenVehicle(car) {
+    const vehicle = car?.vehicle;
+    if (!vehicle || typeof vehicle.worldKey !== 'string') return;
+    this.pendingWorld.vehicles[vehicle.worldKey] = {
+      x: car.x,
+      y: car.y,
+      z: car.z,
+      yaw: car.yaw,
+      fuel: Math.max(0, Math.round(car.fuel)),
+      color: vehicle.color ?? 0,
+      abandoned: Boolean(vehicle.abandoned),
+    };
+  }
+
+  hasWorldChanges() {
+    return Object.keys(this.pendingWorld.vehicles).length > 0
+      || Object.keys(this.pendingWorld.stations).length > 0;
+  }
+
+  /** Hands the patch to the caller and clears it; a failed send puts it back. */
+  takeWorldPatch() {
+    const patch = this.pendingWorld;
+    this.pendingWorld = { vehicles: {}, stations: {} };
+    return patch;
+  }
+
+  restoreWorldPatch(patch) {
+    if (!patch) return;
+    for (const [key, value] of Object.entries(patch.vehicles ?? {})) {
+      if (this.pendingWorld.vehicles[key] === undefined) this.pendingWorld.vehicles[key] = value;
+    }
+    for (const [key, value] of Object.entries(patch.stations ?? {})) {
+      if (this.pendingWorld.stations[key] === undefined) this.pendingWorld.stations[key] = value;
+    }
   }
 
   /** Puts a driven car's collider in the chunk it is standing in, if that chunk exists. */
@@ -1240,6 +1337,10 @@ export class World {
     if (!record || typeof record !== 'object') return null;
     const key = typeof record.worldKey === 'string' ? record.worldKey : '';
     if (!/^car:-?\d+:(-?1)$/.test(key)) return null;
+    // The world file restores a car, then the account's saved seat record may
+    // name the same one: that is one car, not two copies of it.
+    const existing = this.vehiclesByKey.get(key);
+    if (existing) return existing;
     const x = Number(record.x);
     const z = Number(record.z);
     const yaw = Number(record.yaw);
@@ -1356,6 +1457,16 @@ export class World {
     if (chunk) {
       const at = chunk.colliders.indexOf(barrel.collider);
       if (at >= 0) chunk.colliders.splice(at, 1);
+    }
+    // How many drums are still standing here goes into the world file: without
+    // it the station would regrow its full seeded row on the next chunk build
+    // (the endless supply), and a refresh would put the drum back on its spot.
+    for (const loaded of this.roadChunks.values()) {
+      for (const station of loaded.stations) {
+        if (station.worldKey !== barrel.station) continue;
+        this.setStationBarrels(station.worldKey, station.barrels.filter((b) => !b.taken).length);
+        return true;
+      }
     }
     return true;
   }

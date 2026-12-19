@@ -43,8 +43,8 @@ export const DEFAULT_SEED = 19470613;
 // — carries a car 4000 m (4 km); abandoned cars are 4800 m apart on average,
 // and a filling station turns up every 4096 m, so a driver who runs dry walks
 // the last stretch, and the numbers are tuned in one place.
-export const FUEL_RANGE = 4000;
-export const FUEL_MAX = 4000;
+export const FUEL_RANGE = 16000;
+export const FUEL_MAX = 16000;
 export const VEHICLE_SPACING = 4800;
 export const STATION_SPACING = 4096;
 export const CAR_MAX_SPEED = 28; // m/s, about 100 km/h

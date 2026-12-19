@@ -235,10 +235,10 @@ console.log('car', JSON.stringify({ spot, planFuel }));
 
 await waitPrompt('用油桶加油');
 await E();
-await page.waitForFunction(() => window.__wheatfield.player.car.fuel >= 3999, null, { timeout: 60000 });
+await page.waitForFunction(() => window.__wheatfield.player.car.fuel >= 15999, null, { timeout: 60000 });
 const poured = await state();
 console.log('poured', JSON.stringify(poured));
-ok('油桶把车加满，桶变回空桶', poured.fuel === 4000 && poured.barrels.empty === 1 && poured.barrels.full === 0, JSON.stringify(poured.barrels));
+ok('油桶把车加满，桶变回空桶', poured.fuel === 16000 && poured.barrels.empty === 1 && poured.barrels.full === 0, JSON.stringify(poured.barrels));
 
 // --------------------------------------- drive to a station, get out, get in
 // `/tp-store` is the fastest way to put the car a long way from the chunk that
@@ -281,7 +281,7 @@ await waitFrames();
 const back = await state();
 console.log('back in', JSON.stringify(back));
 ok('按 E 能重新上车', back.inCar === true);
-ok('油箱还是满的（不是生成时的数）', back.fuel === 4000 && back.fuel !== Math.round(planFuel), `fuel=${back.fuel}, 生成时=${planFuel}`);
+ok('油箱还是满的（不是生成时的数）', back.fuel === 16000 && back.fuel !== Math.round(planFuel), `fuel=${back.fuel}, 生成时=${planFuel}`);
 
 // The plan spot must stay empty: a car that was driven away is not rebuilt.
 const duplicates = await page.evaluate((key) => {
