@@ -812,6 +812,8 @@ export class World {
       addCollider,
       avoidCircles,
       isStructure: (z) => this.landform.sectionAt(z) !== null,
+      // Wheat country gets no utility poles: the open field stays clean.
+      biomeAt: (z) => this.biomes.dominantAt(z),
     });
     mergeStaticMeshes(roadside);
     group.add(roadside);

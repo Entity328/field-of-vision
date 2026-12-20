@@ -42,16 +42,14 @@
           </div>
         </header>
 
-        <!-- Vitals. Presentation only: nothing reads or writes these bars, and
-             no gameplay rule depends on them. They are the frame a health or
-             resistance system would hang on, drawn in the same language as the
-             fuel gauge so they already belong to the HUD. -->
-        <aside class="vitals" aria-hidden="true">
+        <!-- Vitals. The health bar is live now (the walker dies and respawns);
+             the resistance bar is still a placeholder. -->
+        <aside class="vitals">
           <div class="vital">
             <span class="vital-label">生命</span>
-            <span class="vital-track"><i class="vital-fill is-health"></i></span>
+            <span class="vital-track"><i id="vitalHealth" class="vital-fill is-health" style="--fill:1"></i></span>
           </div>
-          <div class="vital">
+          <div class="vital" aria-hidden="true">
             <span class="vital-label">抗性</span>
             <span class="vital-track"><i class="vital-fill is-resist"></i></span>
           </div>
@@ -136,6 +134,15 @@
             <span class="only-touch">点空白处关闭</span>
           </div>
         </aside>
+
+        <!-- Hotbar: three quick slots, 1/2/3 on a keyboard, tapped on a touch
+             screen. Slot 0 is the dagger; slots 1 and 2 reference carried items
+             from the bag (set from the inventory card). -->
+        <div id="hotbar" class="hotbar">
+          <button class="hot-slot is-selected" data-slot="0" type="button" aria-label="匕首"><b>1</b><span>匕首</span></button>
+          <button class="hot-slot" data-slot="1" type="button" aria-label="空"><b>2</b><span>空</span></button>
+          <button class="hot-slot" data-slot="2" type="button" aria-label="空"><b>3</b><span>空</span></button>
+        </div>
 
         <div id="interactionPrompt" class="interaction is-hidden">
           <kbd class="only-keyboard">E</kbd><span id="promptText">读一读路牌</span>

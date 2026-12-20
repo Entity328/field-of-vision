@@ -1,6 +1,7 @@
 import { CHUNK_LENGTH, ROAD_HALF, ROAD_SHOULDER } from '../core/constants.js';
 import { BIOMES } from '../world/biomes.js';
 import { roadX } from '../world/road.js';
+import { ITEMS } from '../player/inventory.js';
 
 const BIOME_ORDER = ['wheat', 'desert', 'snow', 'plains'];
 const CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
@@ -44,6 +45,7 @@ export class Hud {
     this.tpAskTicker = null;
     this.onTeleportPick = null;
     this.lastBarrelKey = '';
+    this.lastHotbarKey = '';
     // The HUD is redrawn every frame; remember the last strings written to the
     // live read-outs so unchanged text does not dirty the layout each frame.
     this.lastHeadingText = '';
@@ -278,7 +280,7 @@ export class Hud {
    * the caller, so the HUD does not have to know the item catalogue; `weight`
    * and `capacity` fill the header.
    */
-  setInventory(entries, weight, capacity) {
+  setInventory(entries, weight, capacity, onAssign = null) {
     const list = this.$('invList');
     if (!list) return;
     this.invWeight = weight;
@@ -304,6 +306,19 @@ export class Hud {
       mass.className = 'inv-weight';
       mass.textContent = `${entry.weight} kg`;
       right.append(count, mass);
+      // A bag item can be put on the hotbar: it stays in the bag (still weighs,
+      // the slot shows its count) but is given a quick slot. The dagger is not
+      // a bag item, so it never gets this button.
+      if (onAssign && !this.onAssignItem) this.onAssignItem = onAssign;
+      if (this.onAssignItem) {
+        const assign = document.createElement('button');
+        assign.className = 'inv-assign';
+        assign.type = 'button';
+        assign.textContent = '放快捷栏';
+        assign.setAttribute('aria-label', `把${entry.name}放到快捷栏`);
+        assign.addEventListener('click', () => this.onAssignItem?.(entry.id));
+        right.append(assign);
+      }
       row.append(item, right);
       list.append(row);
     }
@@ -319,6 +334,61 @@ export class Hud {
 
   hideInventory() {
     this.$('inventory')?.classList.add('is-hidden');
+  }
+
+  /** Shows the hotbar once the walk is live. */
+  showHotbar() {
+    this.$('hotbar')?.classList.add('is-visible');
+  }
+
+  /** Moves the hotbar's selection highlight to slot 0..2. */
+  selectSlot(slot) {
+    const slots = [...(this.$('hotbar')?.querySelectorAll('.hot-slot') ?? [])];
+    slots.forEach((button, index) => button.classList.toggle('is-selected', index === slot));
+  }
+
+  /**
+   * Renders the three hotbar slots from the walker's inventory. Slot 0 is the
+   * dagger; slots 1 and 2 reference bag items, so their labels and counts come
+   * from the bag. Empty slots show 空.
+   */
+  setHotbar(player) {
+    const container = this.$('hotbar');
+    if (!container) return;
+    // The labels only change when a slot's item or the bag count changes; skip
+    // the writes on identical frames the way the fuel gauge does.
+    const key = `${player.hotbar[0].item}|${player.hotbar[1].item}|${player.hotbar[2].item}|`
+      + `${player.inventory?.barrel_empty ?? 0}|${player.inventory?.barrel_full ?? 0}`;
+    if (key === this.lastHotbarKey) return;
+    this.lastHotbarKey = key;
+    const slots = [...container.querySelectorAll('.hot-slot')];
+    for (let i = 0; i < slots.length; i += 1) {
+      const item = player.hotbarItem(i);
+      const name = slots[i].querySelector('span');
+      const count = slots[i].querySelector('b');
+      if (item === 'dagger') {
+        if (name) name.textContent = '匕首';
+        if (count) count.textContent = String(i + 1);
+      } else if (item && (player.inventory?.[item] ?? 0) > 0) {
+        if (name) name.textContent = ITEMS[item]?.name ?? item;
+        if (count) count.textContent = String(player.inventory[item]);
+      } else {
+        // Empty slot, or a reference to an item the bag no longer holds.
+        if (name) name.textContent = '空';
+        if (count) count.textContent = String(i + 1);
+      }
+    }
+  }
+
+  /** The walker's health, 0..1, drawn on the vitals bar the shell already ships. */
+  setHealth(level) {
+    const bar = this.$('vitalHealth');
+    if (!bar) return;
+    const clamped = Math.max(0, Math.min(1, Number(level) || 0));
+    if (Math.abs(clamped - (this.lastHealth ?? -1)) < 0.002) return;
+    this.lastHealth = clamped;
+    bar.style.setProperty('--fill', clamped.toFixed(3));
+    bar.classList.toggle('is-low', clamped < 0.3);
   }
 
   setFuel(level) {

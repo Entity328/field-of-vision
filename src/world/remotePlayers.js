@@ -12,7 +12,6 @@ import {
   Sprite,
   SpriteMaterial,
   SRGBColorSpace,
-  Vector3,
 } from 'three';
 import { buildVehicle } from './vehicles.js';
 import { loadModelTemplate, instantiate, modelUrl } from './models.js';
@@ -213,6 +212,45 @@ export class RemotePlayers {
       if (object.material) object.material.dispose();
     });
     this.players.delete(id);
+  }
+
+  /**
+   * Whom a stab from `origin` along `direction` hits first, and where.
+   *
+   * `origin` is the eye, `direction` the aim. Only the nearest remote walker
+   * is reported, with the part it was hit on ('upper' above the hip line, else
+   * 'other') and its connection id. Returns null when nobody is in the way.
+   */
+  hitTest(origin, direction, maxDistance = 2.4) {
+    const originY = origin.y;
+    const dirX = direction.x;
+    const dirY = direction.y;
+    const dirZ = direction.z;
+    let best = null;
+    let bestT = maxDistance;
+    for (const [id, entry] of this.players) {
+      if (entry.carMode) continue;
+      const position = entry.group.position;
+      const dx = position.x - origin.x;
+      const dy = position.y - originY;
+      const dz = position.z - origin.z;
+      // The figure is about 1.775 m tall and 0.6 m wide: a cheap box test
+      // first, so the loop never touches the render graph unless somebody is
+      // roughly in front of the blade.
+      if (Math.abs(dx) > 1.2 || Math.abs(dz) > 1.2) continue;
+      if (dy > 2.2 || dy < -0.4) continue;
+      // How far along the (normalized) aim the figure's middle sits.
+      const t = dx * dirX + dz * dirZ;
+      if (t <= 0 || t > bestT) continue;
+      // Perpendicular distance from the ray to the figure's centre.
+      const perpX = dx - t * dirX;
+      const perpZ = dz - t * dirZ;
+      if (Math.hypot(perpX, perpZ) > 0.6) continue;
+      const localY = originY + t * dirY - position.y;
+      best = { id, part: localY >= 1.775 * 0.36 ? 'upper' : 'other', distance: t };
+      bestT = t;
+    }
+    return best;
   }
 
   update(dt) {

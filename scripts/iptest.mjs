@@ -136,22 +136,26 @@ try {
 
   const b = await openSocket({ port, cookie: cookieB, headers: { 'x-forwarded-for': '203.0.113.11' } });
   b.send({ t: 'join', seed: SEED });
-  await b.next((m) => m.t === 'welcome');
+  const bWelcome = await b.next((m) => m.t === 'welcome');
+  b.id = bWelcome.id;
   const stateB = await b.next((m) => m.t === 'state' && m.players?.length > 0);
   ok('穿透后不同真实地址的人互相可见', stateB.players.length >= 1, `B 看到 ${stateB.players.length} 人`);
 
   const c = await openSocket({ port, cookie: cookieC, headers: { 'x-forwarded-for': '203.0.113.10' } });
   c.send({ t: 'join', seed: SEED });
-  await c.next((m) => m.t === 'welcome');
-  // Drop whatever A already queued, so the next state is one taken *after* C
-  // joined; otherwise the match would be an old snapshot from before it did.
+  const cWelcome = await c.next((m) => m.t === 'welcome');
+  c.id = cWelcome.id;
+  // C is a different account on the same IP as A. Visibility is no longer gated
+  // on the address, so A must see both B and C — only the account is identity.
   a.clear();
   const aState = await a.next((m) => m.t === 'state');
-  const bId = aState.players.map((p) => p.id);
+  const seen = aState.players.map((p) => p.id);
+  const hasB = seen.includes(b.id);
+  const hasC = seen.includes(c.id);
   ok(
-    '同一真实地址的人互相不可见',
-    aState.players.length === 1 && bId.length === 1,
-    `A 看到 ${aState.players.length} 人（应为 1，即 B）`,
+    '同一地址的不同账号互相可见',
+    seen.length === 2 && hasB && hasC,
+    `A 看到 ${aState.players.length} 人：${seen.join(',')}（应 B=${b.id}、C=${c.id}）`,
   );
 
   a.close();

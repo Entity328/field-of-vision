@@ -7,9 +7,11 @@ export const TILE_SIZE = 64;
 export const TILE_RADIUS = 4;
 
 // A region has to outlast the distance at which the fog swallows the land, or a
-// walker can see two biomes at once. The fog closes in around 350 m, so a
-// region is twelve 64 m tiles long: twice the sighting distance, with 120 m of
-// cross-fade at each end.
+// walker can see two biomes at once. The fog is drawn close (around 230 m, see
+// environment.js) so that a single wheat region's solid core — 528 m after the
+// 120 m cross-fades — comfortably exceeds the view: stand anywhere in the wheat
+// and the edge never shows. A region is twelve 64 m tiles long, well past the
+// sighting distance.
 export const REGION_LENGTH = 768;
 export const REGION_BLEND = 120;
 

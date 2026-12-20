@@ -11,7 +11,8 @@ import {
   WALK_SPEED,
 } from '../core/constants.js';
 import { CAR_BOX } from '../world/vehicles.js';
-import { addItem, emptyInventory, removeItem, roomLeft, totalWeight } from './inventory.js';
+import { addItem, emptyInventory, ITEMS, removeItem, roomLeft, totalWeight } from './inventory.js';
+import { MAX_HEALTH } from './combat.js';
 
 const FORWARD = new Vector3();
 const RIGHT = new Vector3();
@@ -62,6 +63,20 @@ export class Player {
     // Fuel drums in hand. Empty ones are filled at a pump; full ones pour a
     // tank's worth into the car anywhere and come back empty.
     this.inventory = emptyInventory();
+    // Health and the hotbar. Health is the same for every walker and is driven
+    // by the server's stab reports. The hotbar is three slots; slot 0 is the
+    // dagger (a weapon, not a carried item, so it costs no weight), and slots 1
+    // and 2 reference carried items from the bag — putting a bag item on a slot
+    // keeps it in the bag (it still weighs, and the count shown is the bag's).
+    this.health = MAX_HEALTH;
+    this.maxHealth = MAX_HEALTH;
+    this.hotSlot = 0;
+    // Each slot is { item: <inventory key>|null }. Slots 1 and 2 start empty.
+    this.hotbar = [
+      { item: null },
+      { item: null },
+      { item: null },
+    ];
     this.inputBlocked = false;
     this.cameraLift = 0;
     this.eyeY = null;
@@ -273,6 +288,41 @@ export class Player {
       empty: this.inventory.barrel_empty ?? 0,
       full: this.inventory.barrel_full ?? 0,
     };
+  }
+
+  /** The item key (or null) sitting in a hotbar slot; slot 0 is the dagger. */
+  hotbarItem(slot) {
+    if (slot === 0) return 'dagger';
+    return this.hotbar?.[slot]?.item ?? null;
+  }
+
+  /** How many of a hotbar slot's item are in the bag (the count the slot shows). */
+  hotbarCount(slot) {
+    const item = this.hotbarItem(slot);
+    if (item === 'dagger') return 0;
+    if (!item) return 0;
+    return this.inventory?.[item] ?? 0;
+  }
+
+  /**
+   * Puts a bag item on a hotbar slot. The item stays in the bag (and so keeps
+   * its weight); the slot now references it. Returns true on success.
+   */
+  setHotbarItem(slot, item) {
+    const index = Number(slot);
+    if (index < 1 || index > 2) return false;
+    if (!(item in ITEMS)) return false;
+    if ((this.inventory?.[item] ?? 0) <= 0) return false;
+    this.hotbar[index] = { item };
+    return true;
+  }
+
+  /** Empties a hotbar slot; the item stays in the bag. */
+  clearHotbarSlot(slot) {
+    const index = Number(slot);
+    if (index < 1 || index > 2) return false;
+    this.hotbar[index] = { item: null };
+    return true;
   }
 
   /** 0..1 of whatever is left in the tank, or null while walking. */

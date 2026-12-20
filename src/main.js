@@ -1,5 +1,5 @@
 import './style.css';
-import { ACESFilmicToneMapping, Color, Group, MathUtils, PCFShadowMap, PCFSoftShadowMap, PerspectiveCamera, Raycaster, SRGBColorSpace, Scene, Timer, Vector2, WebGLRenderer } from 'three';
+import { ACESFilmicToneMapping, Color, Group, MathUtils, PCFShadowMap, PCFSoftShadowMap, PerspectiveCamera, Raycaster, SRGBColorSpace, Scene, Timer, Vector2, Vector3, WebGLRenderer } from 'three';
 import { DEFAULT_SEED, CHUNK_LENGTH, FUEL_RANGE, PLAYER_EYE, BARREL_WEIGHT, INVENTORY_MAX_WEIGHT } from './core/constants.js';
 import { stringToSeed } from './core/random.js';
 import { World } from './world/world.js';
@@ -21,6 +21,8 @@ import { carAction } from './player/actions.js';
 import { ITEMS, sanitizeInventory } from './player/inventory.js';
 import { loadModelTemplate, instantiate, modelUrl, countTriangles } from './world/models.js';
 import { stationArrivals } from './world/vehicles.js';
+import { createDaggerView } from './player/dagger.js';
+import { applyStab, MAX_HEALTH, STAB_COOLDOWN, STAB_RANGE, stabPart } from './player/combat.js';
 
 const params = new URLSearchParams(window.location.search);
 const seedText = params.get('seed') ?? String(DEFAULT_SEED);
@@ -108,6 +110,37 @@ const camera = new PerspectiveCamera(
 camera.rotation.order = 'YXZ';
 
 const hud = new Hud({ seed });
+const DIR = new Vector3(); // scratch: dagger aim, reused per stab
+
+
+/** Builds the dagger and hangs it off the camera. Called once, at boot. */
+function initDagger() {
+  daggerView = createDaggerView();
+  camera.add(daggerView);
+  daggerView.visible = false;
+}
+
+/**
+ * The stab itself: aims from the eye along the camera direction and asks the
+ * server who was in the way, if anybody. The server decides the damage and
+ * tells the whole county; the client only fires and plays the thrust.
+ */
+function tryStab() {
+  if (!player || !started || paused || reading) return false;
+  if (player.hotSlot !== 0 || player.car) return false;
+  const now = performance.now();
+  if (now < nextStabAt) return false;
+  nextStabAt = now + STAB_COOLDOWN * 1000;
+  // Aim from the eye along the view. remotePlayers.hitTest does the geometry.
+  camera.getWorldDirection(DIR);
+  const hit = remotePlayers?.hitTest(camera.position, DIR, STAB_RANGE) ?? null;
+  if (hit) {
+    multiplayer?.sendStab(hit.id, hit.part);
+    hud.flash('刺中');
+  }
+  stabKick = 1;
+  return true;
+}
 const ambience = new Ambience();
 let world = null;
 let environment = null;
@@ -130,6 +163,14 @@ let resumedSpot = null;
 let myModelVersion = null;
 // The mannequin used to look at your own model when nobody else is around.
 let modelPreview = null;
+// The dagger in hand, parented to the camera so it rides the view, and the
+// cooldown of the next stab. It is only there (and only draws) while the
+// hotbar slot 1 is selected.
+let daggerView = null;
+let nextStabAt = 0;
+// The stab animation: a thrust that eases out over a few frames. 0 means idle,
+// 1 is the full lunge.
+let stabKick = 0;
 
 function setLoading(progress, label) {
   hud.setLoading(progress, label);
@@ -418,6 +459,16 @@ function attachSession() {
     onTeleportCancel: ({ name }) => {
       hud.hideTeleportRequest();
       hud.flash(`${name ?? '对方'} 取消了请求`);
+    },
+    onStab: ({ to, part, dead }) => {
+      // The victim is a different peer than the stabber, so the server reports
+      // who it was on; only that walker's own client takes the hit.
+      if (to === multiplayer?.selfId) {
+        takeStab(part);
+        if (!dead) hud.flash(`被刺中 · ${part === 'upper' ? '90' : '40'} 生命`);
+      } else {
+        hud.flash('刺中');
+      }
     },
   });
   multiplayer.onKicked = () => {
@@ -709,6 +760,7 @@ function beginPlay() {
   hud.enterGame();
   hud.hidePause();
   player.active = true;
+  hud.showHotbar();
   if (resumedSpot) {
     const km = Math.abs(resumedSpot.z) / 1000;
     hud.flash(km >= 0.05 ? `接着上次的位置 · ${km.toFixed(2)} km` : '接着上次的位置');
@@ -720,7 +772,7 @@ function beginPlay() {
 
 /**
  * Why a teleport did not happen, in words a walker can read. The server's
- * reasons are terse codes; the card should not show `same-network`.
+ * reasons are terse codes; the card should not show the raw reason.
  */
 function teleportRefusal(name, reason) {
   switch (reason) {
@@ -728,7 +780,6 @@ function teleportRefusal(name, reason) {
     case 'gone': return '对方已经不在了';
     case 'wait': return '刚申请过，缓一缓再试';
     case 'busy': return '对方正在处理别的请求';
-    case 'same-network': return '同一个网络的人互相看不见，也不能传送';
     case 'timeout': return `${name ?? '对方'} 没有回应`;
     default: return `${name ?? '对方'} 没有同意`;
   }
@@ -889,7 +940,33 @@ function refreshInventory() {
     entries.push({ id, name: item?.name ?? id, count, weight: item?.weight ?? 0 });
   }
   entries.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  hud.setInventory(entries, player.carriedWeight, INVENTORY_MAX_WEIGHT);
+  hud.setInventory(entries, player.carriedWeight, INVENTORY_MAX_WEIGHT, assignToHotbar);
+}
+
+/** Puts a bag item on the next empty hotbar slot, or the selected one if free. */
+function assignToHotbar(itemId) {
+  if (!player) return;
+  if (!ITEMS[itemId]) {
+    hud.flash('只有背包里的东西能放进快捷栏');
+    return;
+  }
+  // Slot 0 is the dagger, so bag items go in 1 or 2. Prefer the selected slot
+  // if it is free, otherwise the first empty one.
+  let target = null;
+  if (player.hotSlot >= 1 && player.hotSlot <= 2 && !player.hotbar[player.hotSlot].item) {
+    target = player.hotSlot;
+  } else {
+    for (let i = 1; i <= 2; i += 1) {
+      if (!player.hotbar[i].item) { target = i; break; }
+    }
+  }
+  if (target === null) {
+    hud.flash('快捷栏满了 · 先清空一格');
+    return;
+  }
+  player.setHotbarItem(target, itemId);
+  hud.flash(`已把${ITEMS[itemId].name}放进快捷栏`);
+  refreshInventory();
 }
 
 function toggleInventory() {
@@ -963,6 +1040,47 @@ function actionLabel(action) {
     case 'sign': return hud.readSet.has(action.sign.worldKey) ? '再看一眼路牌' : '读一读路牌';
     default: return null;
   }
+}
+
+/** The walker died: back at the spawn with a full bar, and out of any car. */
+function respawn() {
+  if (!player || !world) return;
+  const spawn = world.getSpawn();
+  // A walker can die behind the wheel. The car is a real object — leaving the
+  // player's position but keeping `player.car` would put them back in a car
+  // that is still where they died, so the car is parked where it is and the
+  // walker is put out of it before the teleport.
+  if (player.car) {
+    const car = player.car;
+    car.vehicle.fuel = car.fuel;
+    world.parkVehicle(car.vehicle, car.x, car.z, car.y, car.yaw);
+    world.queueVehicle(car.vehicle);
+    player.car = null;
+    player.inputBlocked = false;
+  }
+  player.health = MAX_HEALTH;
+  player.hotSlot = 0;
+  player.hotbar = [{ item: null }, { item: null }, { item: null }];
+  player.velocity.set(0, 0, 0);
+  player.position.set(spawn.x, spawn.y + PLAYER_EYE, spawn.z);
+  player.feetY = spawn.y;
+  player.yaw = spawn.yaw;
+  player.pitch = -0.025;
+  player.eyeY = null;
+  player.eyeTarget = null;
+  player.onGround = true;
+  world.update(spawn.x, spawn.z);
+  camera.position.copy(player.position);
+  camera.rotation.set(player.pitch, player.yaw, 0);
+  hud.flash('倒下了 · 回到出生点');
+}
+
+/** Applies one server-confirmed stab to the walker's own health. */
+function takeStab(part) {
+  if (!player) return;
+  const { health, dead } = applyStab(player.health, part);
+  player.health = health;
+  if (dead) respawn();
 }
 
 /** The one interaction key. */
@@ -1061,6 +1179,13 @@ async function boot() {
     if (file) uploadModel(file);
   });
   document.getElementById('modelClear')?.addEventListener('click', () => clearModel());
+  document.getElementById('hotbar')?.addEventListener('click', (event) => {
+    const button = event.target.closest('.hot-slot');
+    if (!button || !player) return;
+    player.hotSlot = Number(button.dataset.slot) || 0;
+    hud.selectSlot(player.hotSlot);
+    event.preventDefault();
+  });
 
   hud.bindStartControls({
     onStart: beginPlay,
@@ -1134,6 +1259,7 @@ async function boot() {
   await waitForFrame();
   hud.hideLoader();
   hud.showStart();
+  initDagger();
 }
 
 function openSign(sign) {
@@ -1154,6 +1280,9 @@ hud.onReaderClose = () => {
 
 window.addEventListener('keydown', (event) => {
   if (event.repeat) return;
+  if (event.code === 'Digit1') { if (player) { player.hotSlot = 0; } return; }
+  if (event.code === 'Digit2') { if (player) { player.hotSlot = 1; } return; }
+  if (event.code === 'Digit3') { if (player) { player.hotSlot = 2; } return; }
   if (event.code === 'KeyE') {
     if (reading) {
       event.preventDefault();
@@ -1179,6 +1308,18 @@ document.getElementById('pauseScreen').addEventListener('click', (event) => {
 // Tapping the dark area around a note closes it, the way a thumb expects.
 document.getElementById('signReader').addEventListener('click', (event) => {
   if (event.target.id === 'signReader') hud.closeReader();
+});
+
+// Left click is the stab. A click on the 3D canvas, out of any card, is the
+// only one that reaches this; the pointer lock keeps it from firing while a
+// menu is up.
+window.addEventListener('mousedown', (event) => {
+  if (event.button !== 0) return;
+  if (!started || paused || reading) return;
+  if (hud.chatVisible || hud.teleportPickerOpen || hud.inventoryOpen) return;
+  if (!player?.locked) return;
+  event.preventDefault();
+  tryStab();
 });
 
 function resizeRenderer() {
@@ -1307,6 +1448,23 @@ function animate() {
   if (started) hud.update(player, world, dt);
   hud.setFuel(player.fuelLevel);
   hud.setBarrels(player.barrels);
+  hud.setHealth(player.health / MAX_HEALTH);
+  hud.setHotbar(player);
+  hud.selectSlot(player.hotSlot);
+  // The dagger rides the view only while slot 1 is chosen and the walker is on
+  // foot; the kick eases a lunge back to the resting pose.
+  if (daggerView) {
+    const drawn = started && !paused && player.hotSlot === 0 && !player.car;
+    daggerView.visible = drawn;
+    if (stabKick > 0.001) {
+      daggerView.position.z = -0.46 - 0.18 * stabKick;
+      daggerView.position.y = -0.24 - 0.04 * stabKick;
+      stabKick = Math.max(0, stabKick - dt * 3.2);
+    } else {
+      daggerView.position.z = -0.46;
+      daggerView.position.y = -0.24;
+    }
+  }
   if (inventoryOpen) {
     inventoryClock += dt;
     if (inventoryClock >= 0.25) {
@@ -1339,6 +1497,11 @@ boot()
         get hud() {
           return hud;
         },
+        // The dagger rules on the debug surface, so a headless check can run the
+        // exact same path the game uses.
+        stabPart,
+        applyStab,
+        respawn,
         enterGame() {
           started = true;
           paused = false;

@@ -102,13 +102,19 @@ try {
   const refused = await a.socket.next((m) => m.t === 'tp-answer');
   ok('拒绝时不带坐标', refused.accept === false && refused.x === undefined, JSON.stringify(refused).slice(0, 80));
 
-  // --- same address cannot see each other, so cannot teleport either --------
-  const c = await walker('c', '203.0.113.10', null); // same address as A
+  // --- different accounts on the same IP can see and reach each other ------
+  // Visibility (and so teleport) used to be gated on public IP; now only the
+  // account is the identity, so two accounts behind one address are two people.
+  // Clear the teleport cooldown A still has from the refusing block above.
+  await wait(5100);
+  const c = await walker('c', '203.0.113.10', null); // same IP as A, different account
   a.socket.clear();
   c.socket.clear();
   a.socket.send({ t: 'tp-ask', to: c.id });
-  const sameNet = await a.socket.next((m) => m.t === 'tp-answer');
-  ok('同地址的人无法互相传送', sameNet.accept === false && sameNet.reason === 'same-network', `reason=${sameNet.reason}`);
+  await c.socket.next((m) => m.t === 'tp-request');
+  c.socket.send({ t: 'tp-reply', to: a.id, accept: true });
+  const shared = await a.socket.next((m) => m.t === 'tp-answer');
+  ok('同一 IP 的不同账号能互相传送', shared.accept === true, JSON.stringify(shared).slice(0, 80));
 
   // --- unknown target -------------------------------------------------------
   a.socket.clear();

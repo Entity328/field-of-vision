@@ -663,6 +663,61 @@ button {
   transform: translate(-50%, 8px);
 }
 
+/* Hotbar: the three slots in hand. Hidden by default; the walker is given the
+   dagger when the game begins, so it only appears once the county is live. */
+.hotbar {
+  position: absolute;
+  left: 50%;
+  bottom: 170px;
+  transform: translateX(-50%);
+  display: none;
+  gap: 8px;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+
+.hotbar.is-visible {
+  display: flex;
+}
+
+.hot-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 46px;
+  height: 56px;
+  padding: 6px 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: rgba(12, 17, 14, 0.74);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  color: var(--paper-faint);
+  font-family: var(--sans);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.hot-slot b {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--paper);
+  letter-spacing: 0.06em;
+}
+
+.hot-slot.is-selected {
+  border-color: rgba(var(--accent-rgb), 0.85);
+  background: rgba(216, 177, 96, 0.18);
+}
+
+.hot-slot.is-selected b {
+  color: var(--accent);
+}
+
 kbd {
   display: inline-grid;
   place-items: center;
@@ -1685,6 +1740,10 @@ kbd {
   bottom: calc(env(safe-area-inset-bottom, 0px) + 194px);
 }
 
+.is-touch .hotbar {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 170px);
+}
+
 .is-touch .first-hint {
   top: 30%;
   width: min(70vw, 460px);
@@ -2669,6 +2728,30 @@ kbd {
   font-size: 9px;
   color: var(--paper-faint);
   font-variant-numeric: tabular-nums;
+}
+
+.inv-assign {
+  margin-left: 10px;
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: rgba(216, 177, 96, 0.12);
+  color: var(--accent);
+  font-family: var(--sans);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  touch-action: manipulation;
+  white-space: nowrap;
+}
+
+.inv-assign:hover {
+  background: rgba(216, 177, 96, 0.22);
+}
+
+.inv-assign:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .inv-empty {

@@ -12,8 +12,18 @@
 //   - one refuel is 16000 m (16 km), at a pump and from a drum
 //   - /tp-store with a car brings the car too
 import { chromium } from 'playwright';
+import { rmSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE = process.env.WF_URL ?? 'http://127.0.0.1:4180';
+// These tests assume a fresh county (the first teaching car on its verge, a
+// full drum row). The county keeps its state in a per-seed world file, so a
+// leftover driven car would break them: run on a throwaway seed and delete
+// its world file when done.
+const SEED = process.env.WF_SEED ?? String(180000 + Math.floor(Math.random() * 90000));
+const worldFile = path.join(process.env.WF_WORLDS ?? path.join(root, 'server', 'data', 'worlds'), `${SEED}.json`);
 const fail = [];
 const ok = (label, pass, detail = '') => {
   console.log(`${pass ? '✓' : '✗'} ${label}${detail ? ` — ${detail}` : ''}`);
@@ -44,8 +54,15 @@ const waitPrompt = (text) => page.waitForFunction(
   text,
   { timeout: 60000 },
 );
-await page.goto(`${BASE}/?touch=1`, { waitUntil: 'domcontentloaded', timeout: 120000 });
-await page.evaluate(() => document.getElementById('authOffline').click());
+await page.goto(`${BASE}/?touch=1&seed=${SEED}`, { waitUntil: 'domcontentloaded', timeout: 120000 });
+await page.waitForFunction(() => {
+  const auth = document.getElementById('authScreen');
+  const start = document.getElementById('startScreen');
+  return !start.classList.contains('is-hidden') || !auth.classList.contains('is-hidden');
+}, null, { timeout: 240000 });
+if (await page.evaluate(() => !document.getElementById('authScreen').classList.contains('is-hidden'))) {
+  await page.evaluate(() => document.getElementById('authOffline')?.click());
+}
 await page.waitForFunction(
   () => !document.getElementById('startScreen').classList.contains('is-hidden'),
   null,
@@ -454,6 +471,8 @@ ok('空桶在加油机处还能再接一次',
 console.log('errors', errors.length ? errors.slice(0, 8).join(' | ') : 'none');
 ok('没有报错', errors.length === 0, errors.slice(0, 2).join(' | '));
 await browser.close();
+// A throwaway seed leaves a world file behind; clean it up.
+if (!process.env.WF_SEED) { try { rmSync(worldFile, { force: true }); } catch {} }
 if (fail.length) {
   console.log(`\n${fail.length} 项没过：${fail.join('、')}`);
   process.exitCode = 1;

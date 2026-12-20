@@ -14,6 +14,7 @@ export class Multiplayer {
     onTeleportCancel,
     onChat,
     onChatSlow,
+    onStab,
   }) {
     this.seed = String(seed);
     this.onRoster = onRoster;
@@ -21,6 +22,7 @@ export class Multiplayer {
     this.onLatency = onLatency;
     this.onChat = onChat;
     this.onChatSlow = onChatSlow;
+    this.onStab = onStab;
     this.onTeleportRequest = onTeleportRequest;
     this.onTeleportAnswer = onTeleportAnswer;
     this.onTeleportCancel = onTeleportCancel;
@@ -103,6 +105,8 @@ export class Multiplayer {
         });
       } else if (message.t === 'tp-cancel') {
         this.onTeleportCancel?.({ from: message.from, reason: message.reason ?? null });
+      } else if (message.t === 'stab') {
+        this.onStab?.({ from: message.from, to: message.to, part: message.part, damage: message.damage, dead: message.dead });
       } else if (message.t === 'leave') {
         this.onRoster?.(null, { leaveId: message.id });
       } else if (message.t === 'pong') {
@@ -163,6 +167,13 @@ export class Multiplayer {
   answerTeleport(id, accept) {
     if (!this.ready || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
     this.socket.send(JSON.stringify({ t: 'tp-reply', to: id, accept: Boolean(accept) }));
+    return true;
+  }
+
+  /** "I just stabbed connection `id` on the `part`." The server decides damage. */
+  sendStab(id, part) {
+    if (!this.ready || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.socket.send(JSON.stringify({ t: 'stab', to: id, part }));
     return true;
   }
 

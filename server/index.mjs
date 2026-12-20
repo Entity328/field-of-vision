@@ -559,18 +559,20 @@ function roomFor(seed) {
  * a school, or one browser with two windows open must never turn into a crowd
  * of ghosts walking through each other.
  */
-/** Two addresses that are genuinely the same person's network. */
-function sameNetwork(a, b) {
-  // `null` means "unknown" (an opaque tunnel). Two unknowns are not evidence of
-  // anything, so they must not hide each other: that is what made a tunnelled
-  // county show every player as "alone".
-  if (!a || !b) return false;
-  return a === b;
-}
-
+/**
+ * Whom `viewer` may see.
+ *
+ * Visibility used to be based on public IP too: two walkers on one address
+ * were hidden from each other, so two tabs in one house did not turn into a
+ * crowd of ghosts. That also hid genuinely different people behind the same
+ * NAT/office, and made an opaque tunnel (unknown IP) show everyone as alone.
+ * Now the only dedup is the account: one account is one body (the join handler
+ * kicks a second window), and the client also filters out its own connection
+ * and account. Different accounts see each other no matter what IP they share.
+ */
 function visibleTo(room, viewer) {
   return [...room.peers].filter(
-    (peer) => peer !== viewer && !peer.closed && !sameNetwork(peer.ip, viewer.ip),
+    (peer) => peer !== viewer && !peer.closed,
   );
 }
 
@@ -587,6 +589,9 @@ function rosterOf(room, viewer) {
     z: peer.z ?? 0,
     yaw: peer.yaw ?? 0,
     car: peer.car ?? 0,
+    // Health, 0..1, so a walker that has been stabbed shows a damaged bar to
+    // everyone who can see them (and the dagger victim knows what happened).
+    health: peer.health ?? 1,
     // null when this player has never uploaded a model; the client draws the
     // default walker for them.
     skin: models.version(peer.user.id),
@@ -597,7 +602,6 @@ function rosterOf(room, viewer) {
 function broadcastToViewers(room, subject, message) {
   for (const peer of room.peers) {
     if (peer.closed || peer === subject) continue;
-    if (sameNetwork(peer.ip, subject.ip)) continue;
     peer.send(message);
   }
 }
@@ -769,9 +773,6 @@ function attach(peer, account, ip) {
         peer.send({ t: 'tp-answer', accept: false, reason, to: Number(message.to) || null });
       if (Number(message.to) === peer.id) return refuse('self');
       if (!target) return refuse('gone');
-      // Two people on one address cannot see each other at all, so a teleport
-      // between them would be a way around that rule.
-      if (sameNetwork(peer.ip, target.ip)) return refuse('same-network');
       if (Date.now() - (peer.lastAskAt ?? 0) < TELEPORT_COOLDOWN_MS) return refuse('wait');
       if ((target.pendingFrom?.size ?? 0) >= TELEPORT_MAX_PENDING) return refuse('busy');
 
@@ -807,6 +808,32 @@ function attach(peer, account, ip) {
         // Where the target stands right now. Sent once, and only on a yes.
         ...(accept ? { x: peer.x ?? 0, y: peer.y ?? 0, z: peer.z ?? 0, yaw: peer.yaw ?? 0 } : {}),
       });
+      return;
+    }
+
+    if (message.t === 'stab' && peer.room) {
+      // A dagger stab: the attacker names the connection they hit and the part
+      // ('upper' / 'other'). The server decides the damage, tells the room so
+      // the victim's bar drops and everybody sees the hit, and lets the victim
+      // go back to the spawn when the blow is fatal. The victim's health is
+      // also carried on the roster, so the next snapshot shows it everywhere.
+      const target = peerInRoom(peer.room, message.to, peer);
+      if (!target) return;
+      const part = message.part === 'upper' ? 'upper' : 'other';
+      const damage = part === 'upper' ? 90 : 40;
+      const before = target.health ?? 1;
+      const next = Math.max(0, before - damage / 100);
+      target.health = next;
+      const dead = next <= 0;
+      broadcastToViewers(peer.room, peer, {
+        t: 'stab',
+        from: peer.id,
+        to: target.id,
+        part,
+        damage,
+        dead,
+      });
+      if (dead) target.health = 1; // they respawn with a full bar
       return;
     }
 

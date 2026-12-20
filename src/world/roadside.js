@@ -15,15 +15,23 @@ export function buildRoadsideFurniture({
   addCollider,
   avoidCircles,
   isStructure = () => false,
+  biomeAt = () => null,
 }) {
   const group = new Group();
   group.name = 'roadside';
   const rng = mulberry32(seed ^ 0xa10e5);
 
+  // Wheat country is a clean open field — it keeps its golden, uncluttered
+  // look, so no utility poles or their wires are built there. Stakes and mile
+  // markers still appear; only the poles are left out.
   const poleIndices = [];
   const start = Math.ceil((z0 - 17) / POLE_SPACING);
   const end = Math.floor((z1 - 17) / POLE_SPACING);
-  for (let i = start; i <= end; i += 1) poleIndices.push(i);
+  for (let i = start; i <= end; i += 1) {
+    const z = i * POLE_SPACING + 17;
+    if (biomeAt(z) === 'wheat') continue;
+    poleIndices.push(i);
+  }
 
   const polePositions = new Map();
 

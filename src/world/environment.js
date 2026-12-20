@@ -242,7 +242,7 @@ export class Environment {
     scene.add(this.sun);
     scene.add(this.sun.target);
 
-    this.scene.fog = new FogExp2(this.fogColor.getHex(), 0.0035);
+    this.scene.fog = new FogExp2(this.fogColor.getHex(), 0.0085);
 
     this.mountains = mountains ? createMountainRing() : null;
     if (this.mountains) scene.add(this.mountains);
@@ -412,9 +412,13 @@ export class Environment {
     }
     this.skyUniforms.sunVisibility.value = (1 - w.snow * 0.9) * (1 - overcast) * (1 - night);
     this.scene.fog.color.copy(this.fogColor);
-    // A touch more haze than the old 180 m-wide county needed: the county now
-    // runs to the horizon, and the far tiles should dissolve before their edge.
-    this.scene.fog.density = 0.0042 + w.snow * 0.0012 + w.desert * 0.0004;
+    // The fog is drawn close on purpose: a single biome's solid core — a wheat
+    // region is 528 m once the 120 m cross-fades at each end are subtracted —
+    // has to outlast the view, or a walker in the middle would see the field
+    // bleed into the next biome on both sides. This density puts the edge of
+    // sight around 230 m, comfortably inside any wheat run, so the boundary
+    // never shows from within the field.
+    this.scene.fog.density = 0.0085 + w.snow * 0.0012 + w.desert * 0.0004;
     this.skirtMaterial.color.copy(this.groundColor);
 
     // The shadow map only redraws cleanly when its grid is pinned to the world:
