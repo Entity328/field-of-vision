@@ -336,9 +336,21 @@ export class Hud {
     this.$('inventory')?.classList.add('is-hidden');
   }
 
-  /** Shows the hotbar once the walk is live. */
-  showHotbar() {
-    this.$('hotbar')?.classList.add('is-visible');
+  /** Whether the hotbar is currently on screen. */
+  isHotbarVisible() {
+    return this.$('hotbar')?.classList.contains('is-visible') ?? false;
+  }
+
+  /** Shows or hides the hotbar. */
+  setHotbarVisible(on) {
+    this.$('hotbar')?.classList.toggle('is-visible', Boolean(on));
+  }
+
+  /** Flips the hotbar on or off; returns the new state. */
+  toggleHotbar() {
+    const next = !this.isHotbarVisible();
+    this.setHotbarVisible(next);
+    return next;
   }
 
   /** Moves the hotbar's selection highlight to slot 0..2. */

@@ -382,6 +382,7 @@ function startPlayerAndWorld() {
         if (started && !reading) player.releaseLock();
       },
       onSound: () => toggleSound(),
+      onHotbar: () => toggleHotbar(),
       onTeleport: () => {
         // The button is always on screen; say why it did nothing rather than
         // open a card that cannot list anybody.
@@ -760,7 +761,7 @@ function beginPlay() {
   hud.enterGame();
   hud.hidePause();
   player.active = true;
-  hud.showHotbar();
+  hud.setHotbarVisible(hotbarVisibleSaved());
   if (resumedSpot) {
     const km = Math.abs(resumedSpot.z) / 1000;
     hud.flash(km >= 0.05 ? `接着上次的位置 · ${km.toFixed(2)} km` : '接着上次的位置');
@@ -989,6 +990,18 @@ function closeInventory() {
 function toggleSound() {
   const enabled = ambience.toggle();
   hud.flash(enabled ? '声音：开' : '声音：关');
+}
+
+// The hotbar is on by default; a walker can tuck it away and it stays tucked.
+const HOTBAR_KEY = 'wheatfield.hotbar';
+function hotbarVisibleSaved() {
+  try { return localStorage.getItem(HOTBAR_KEY) !== 'off'; } catch { return true; }
+}
+
+function toggleHotbar() {
+  const visible = hud.toggleHotbar();
+  try { localStorage.setItem(HOTBAR_KEY, visible ? 'on' : 'off'); } catch {}
+  hud.flash(visible ? '快捷栏：显示' : '快捷栏：隐藏');
 }
 
 /** "4 km" — the distance one refuel buys, in the words a walker reads. */
@@ -1299,6 +1312,7 @@ window.addEventListener('keydown', (event) => {
     hud.closeReader();
   }
   if (event.code === 'KeyM' && started) toggleSound();
+  if (event.code === 'KeyB' && started) toggleHotbar();
 });
 
 document.getElementById('pauseScreen').addEventListener('click', (event) => {

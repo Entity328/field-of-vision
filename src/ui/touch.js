@@ -17,7 +17,7 @@ const STICK_RADIUS = 52;
 const STICK_DEADZONE = 0.16;
 
 export class TouchControls {
-  constructor({ player, onInteract, onPause, onSound, onTeleport, onChat, onInventory }) {
+  constructor({ player, onInteract, onPause, onSound, onTeleport, onChat, onInventory, onHotbar }) {
     this.player = player;
     this.onInteract = onInteract;
     this.onPause = onPause;
@@ -25,6 +25,7 @@ export class TouchControls {
     this.onTeleport = onTeleport;
     this.onChat = onChat;
     this.onInventory = onInventory;
+    this.onHotbar = onHotbar;
 
     this.layer = document.getElementById('touchLayer');
     this.hit = document.getElementById('touchStickZone');
@@ -181,6 +182,11 @@ export class TouchControls {
     document.getElementById('touchBag')?.addEventListener('click', (event) => {
       event.preventDefault();
       this.onInventory?.();
+    });
+    // Flips the hotbar on or off, like the `B` key.
+    document.getElementById('touchHotbar')?.addEventListener('click', (event) => {
+      event.preventDefault();
+      this.onHotbar?.();
     });
 
     // The prompt pill doubles as the "read the sign" button on touch screens.

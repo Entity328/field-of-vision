@@ -38,6 +38,7 @@ import { SIGN_CONFIG } from './phrases.js';
 import { buildVegetation, createVegetationAssets } from './vegetation.js';
 import { Landform, PORTAL_CAP, PORTAL_CUT_HALF, PORTAL_INNER, PORTAL_OUTER, setActiveLandform } from './landform.js';
 import { buildStructures } from './structures.js';
+import { buildWatchtower, TOWER_PLATFORM_Y } from './watchtowers.js';
 
 const tempWeights = { wheat: 0, desert: 0, snow: 0, plains: 0 };
 
@@ -706,6 +707,39 @@ export class World {
     return plans;
   }
 
+  /**
+   * Watchtowers: at most one per region, on the far verge, so the county has a
+   * scattering of high places to look out from. A region is 768 m (twelve 64 m
+   * chunks), and the tower's spot is deterministic for the region — only the
+   * chunk that contains that z builds it, so the tower is never duplicated as
+   * the region streams in. Each tower is tall, and the higher the walker stands
+   * on its platform, the farther the fog lets them see (Environment.update).
+   */
+  getWatchtowerPlans(index) {
+    const z0 = index * CHUNK_LENGTH;
+    const region = Math.floor(z0 / REGION_LENGTH);
+    const rng = mulberry32(hashInt(this.seed, region, 0x6f3a2c));
+    // One tower per region, in the region's middle half, on a random side.
+    const z = region * REGION_LENGTH + 240 + rng() * 288;
+    // Only the chunk holding the tower's z returns it.
+    if (z < z0 || z >= z0 + CHUNK_LENGTH) return [];
+    if (this.landform.sectionAt(z)) return [];
+    const side = rng() < 0.5 ? -1 : 1;
+    const x = roadX(z) + side * 17;
+    if (this.isClearOfBuildings(x, z, 7)) {
+      return [{
+        x,
+        z,
+        y: this.roadAdjustedHeight(x, z),
+        side,
+        yaw: roadAngle(z),
+        seed: hashInt(this.seed, region, Math.floor(z * 13)),
+        worldKey: `tower:${Math.floor(z)}:${side}`,
+      }];
+    }
+    return [];
+  }
+
   getPads(index) {
     if (this.padCache.has(index)) return this.padCache.get(index);
     const pads = [];
@@ -902,6 +936,25 @@ export class World {
         subtitle: plan.subtitle,
         worldKey: plan.worldKey,
         group: signGroup,
+      });
+    }
+
+    // Watchtowers: a scattering of tall lookouts, one per region at most. The
+    // platform is a walkable floor with a collider, so the walker can climb up
+    // and see farther (higher eye, longer view).
+    for (const plan of this.getWatchtowerPlans(index)) {
+      const towerGroup = buildWatchtower(plan, this.materials);
+      group.add(towerGroup);
+      // Legs are solid: the walker cannot walk through the tower.
+      addCollider({ x: plan.x, z: plan.z, radius: 0.5 });
+      // The platform is a surface to stand on at tower height.
+      addFloor({
+        x: plan.x,
+        z: plan.z,
+        hx: 2.0,
+        hz: 2.0,
+        rotation: plan.yaw,
+        y: plan.y + TOWER_PLATFORM_Y,
       });
     }
 

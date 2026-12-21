@@ -416,9 +416,16 @@ export class Environment {
     // region is 528 m once the 120 m cross-fades at each end are subtracted —
     // has to outlast the view, or a walker in the middle would see the field
     // bleed into the next biome on both sides. This density puts the edge of
-    // sight around 230 m, comfortably inside any wheat run, so the boundary
-    // never shows from within the field.
-    this.scene.fog.density = 0.0085 + w.snow * 0.0012 + w.desert * 0.0004;
+    // sight around 230 m at ground level.
+    //
+    // The higher the eye sits, the farther you can see: density scales down as
+    // the camera rises, so standing on a watchtower's platform (about 13 m up)
+    // stretches the view out past the fog that hides the horizon at street
+    // level. The factor eases out so a modest hill barely changes anything but
+    // a tower genuinely opens the county up.
+    const eyeAboveGround = Math.max(0, camera.position.y - 1.7);
+    const heightFactor = Math.max(0.45, 1 - eyeAboveGround * 0.035);
+    this.scene.fog.density = (0.0085 * heightFactor) + w.snow * 0.0012 + w.desert * 0.0004;
     this.skirtMaterial.color.copy(this.groundColor);
 
     // The shadow map only redraws cleanly when its grid is pinned to the world:
