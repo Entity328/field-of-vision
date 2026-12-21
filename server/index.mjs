@@ -293,6 +293,127 @@ function rateLimited(address) {
   return recent.length > 20;
 }
 
+// The name of the freshly built JS bundle in dist, so a debug page can say what
+// the server is actually serving. Null when dist has not been built yet.
+function listDistBundle() {
+  try {
+    const names = readdirSync(dist).filter((n) => /^index-[A-Za-z0-9_-]+\.js$/.test(n));
+    return names.length ? names.sort().pop() : null;
+  } catch {
+    return null;
+  }
+}
+
+// The standalone /api/debug page. Same origin as the game, so the script on it
+// can open the real game in an iframe and capture that iframe's page/console
+// errors — the exact thing a grey, frozen screen hides.
+function debugPage({
+  started,
+  memory,
+  node,
+  host,
+  bundle,
+  account,
+}) {
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+  const rows = [
+    ['服务器已运行', `${Math.round(started)} 秒`],
+    ['Node', esc(node)],
+    ['主机端口', esc(host)],
+    ['当前 bundle', bundle ? esc(bundle) : '未构建（先 npm run build）'],
+    ['已登录账号', account ? esc(account.name) : '未登录'],
+    ['进程内存', `${Math.round(memory / 1048576)} MB`],
+  ];
+  const body = rows.map(([k, v]) =>
+    `<div class="row"><span class="k">${k}</span><span class="v">${v}</span></div>`,
+  ).join('');
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>麦田公路 · 调试台</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0c0f0d; color: #d9e2d2; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+  header { padding: 14px 18px; border-bottom: 1px solid #2a332b; }
+  h1 { margin: 0; font-size: 15px; letter-spacing: .08em; color: #d8b160; }
+  header p { margin: 6px 0 0; color: #8a968a; font-size: 11px; }
+  .panel { max-width: 860px; margin: 18px auto; padding: 0 16px; }
+  h2 { font-size: 12px; letter-spacing: .1em; color: #7fae6a; margin: 22px 0 8px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill,minmax(190px,1fr)); gap: 8px; }
+  .row { background:#141a16; border:1px solid #25302a; border-radius:6px; padding:8px 10px; }
+  .row .k { display:block; font-size:10px; color:#7b857b; text-transform:uppercase; letter-spacing:.08em; }
+  .row .v { font-size:13px; color:#e6eee0; word-break:break-all; }
+  #log { background:#0a0d0b; border:1px solid #2a332b; border-radius:8px; padding:10px 12px; min-height:120px; max-height:60vh; overflow:auto; white-space:pre-wrap; font-size:11px; color:#cfd9cc; }
+  #log .err { color:#ff8080; }
+  #log .ok { color:#7fe07f; }
+  .toolbar { display:flex; gap:8px; margin:10px 0; flex-wrap:wrap; }
+  button { background:#1c2android11; border:1px solid #3a4a3d; color:#e6eee0; padding:8px 12px; border-radius:6px; font-size:12px; cursor:pointer; }
+  button:active{ background:#263229; }
+  iframe#game { width:100%; height:56vh; border:1px solid #2a332b; border-radius:8px; background:#000; }
+  .hint { color:#7b857b; font-size:11px; margin:6px 0; }
+</style>
+</head>
+<body>
+<header><h1>麦田公路 · 调试台 /api/debug</h1>
+<p>这里把游戏嵌在一个 iframe 里，抓取它的 console 报错与页面异常——灰屏冻结时，错就藏在里面。</p>
+</header>
+<div class="panel">
+  <h2>服务器</h2>
+  <div class="cards">${body}</div>
+
+  <h2>游戏画面与报错</h2>
+  <div class="toolbar">
+    <button id="loadBtn">重新加载游戏并抓报错</button>
+    <button id="clearBtn">清空报错</button>
+  </div>
+  <div class="hint">如果下面的画面是灰的、且日志里出现红字报错，把日志原文发我。</div>
+  <iframe id="game" title="game" loading="eager"></iframe>
+  <div id="log">（尚未加载）</div>
+</div>
+<script>
+  const frame = document.getElementById('game');
+  const logEl = document.getElementById('log');
+  const stamp = () => new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  function log(text, cls) {
+    const line = document.createElement('div');
+    if (cls) line.className = cls;
+    line.textContent = '[' + stamp() + '] ' + text;
+    logEl.appendChild(line);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function capture(target) {
+    target.window.addEventListener('error', (e) => {
+      log('window.onerror: ' + (e.message || '未知错误') + ' @ ' + (e.filename || '') + ':' + e.lineno, 'err');
+    }, true);
+    target.window.addEventListener('unhandledrejection', (e) => {
+      log('unhandledrejection: ' + (e.reason && e.reason.message ? e.reason.message : String(e.reason)), 'err');
+    }, true);
+    try {
+      const orig = target.window.console.error.bind(target.window.console);
+      target.window.console.error = (...a) => {
+        log('console.error: ' + a.map((x) => typeof x === 'string' ? x : (x && x.message ? x.message : JSON.stringify(x))).join(' '), 'err');
+        orig(...a);
+      };
+    } catch (_) { /* iframe not yet same-origin; window error listener still works */ }
+  }
+  function loadGame() {
+    log('加载游戏：' + location.origin + '/?touch=1&debug=1');
+    frame.onload = () => { log('iframe 已加载，抓取中…', 'ok'); capture(frame.contentWindow); };
+    frame.src = location.origin + '/?touch=1&debug=1';
+  }
+  document.getElementById('loadBtn').addEventListener('click', () => { logEl.textContent = ''; loadGame(); });
+  document.getElementById('clearBtn').addEventListener('click', () => { logEl.textContent = ''; });
+  loadGame();
+</script>
+</body>
+</html>`;
+}
+
 // ------------------------------------------------------------------- routes
 async function handleApi(request, response, url) {
   // null = an address we cannot know (opaque tunnel). Such a visitor must not
@@ -472,6 +593,27 @@ async function handleApi(request, response, url) {
       ip: addressOf(request),
       resume: resumeFor(row.id, body.seed),
     });
+  }
+
+  // A standalone diagnostic page for a stuck game. Same origin, so it embeds
+  // the real game in an iframe and captures that iframe's page/console errors —
+  // exactly what a grey, frozen screen hides. Also reports server-side health.
+  if (pathname === '/api/debug') {
+    const started = process.uptime();
+    const bundle = listDistBundle();
+    const html = debugPage({
+      started,
+      memory: Math.round(process.memoryUsage().rss / 1048576),
+      node: process.version,
+      bundle,
+      host: request.headers.host ?? '',
+    });
+    response.writeHead(200, {
+      'content-type': 'text/html; charset=utf-8',
+      'content-length': Buffer.byteLength(html),
+      'cache-control': 'no-store',
+    });
+    return response.end(html);
   }
 
   return json(response, 404, { error: '没有这个接口' });

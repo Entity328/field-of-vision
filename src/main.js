@@ -1715,3 +1715,26 @@ boot()
     const bar = document.getElementById('loaderProgress');
     if (bar) bar.style.background = '#b4553a';
   });
+
+// Any error the per-frame try/catch does not reach — an uncaught throw, a
+// rejected promise, a stray listener — is surfaced the same way instead of
+// leaving a grey, frozen screen. Throttled so one fault does not scream.
+let lastGlobalErrorAt = 0;
+function surfaceError(text) {
+  const now = performance.now();
+  if (now - lastGlobalErrorAt < 3000) return;
+  lastGlobalErrorAt = now;
+  const el = document.getElementById('frameError');
+  if (el) {
+    el.classList.remove('is-hidden');
+    el.textContent = text;
+  }
+  console.error(text);
+}
+window.addEventListener('error', (event) => {
+  if (event?.message) surfaceError(`页面错误：${event.message}`);
+});
+window.addEventListener('unhandledrejection', (event) => {
+  const reason = event?.reason;
+  surfaceError(`未处理的 Promise：${reason?.message ?? String(reason)}`);
+});
