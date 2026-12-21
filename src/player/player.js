@@ -646,8 +646,8 @@ export class Player {
     // eye code still runs.
     let nextX;
     let nextZ;
+    const sprinting = this.touchSprint || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     if (!this.climbing) {
-      const sprinting = this.touchSprint || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
       const speed = sprinting ? SPRINT_SPEED : WALK_SPEED;
       const forwardInput =
         (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -

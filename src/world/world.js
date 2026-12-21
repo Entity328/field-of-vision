@@ -729,12 +729,19 @@ export class World {
     const side = rng() < 0.5 ? -1 : 1;
     const x = roadX(z) + side * 17;
     if (this.isClearOfBuildings(x, z, 7)) {
+      const y = this.roadAdjustedHeight(x, z);
+      const yaw = roadAngle(z);
+      // A tower with any non-finite coordinate is a tower that renders nowhere
+      // (Three.js silently drops it), so skip rather than plant a ghost.
+      if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(y) || !Number.isFinite(yaw)) {
+        return [];
+      }
       return [{
         x,
         z,
-        y: this.roadAdjustedHeight(x, z),
+        y,
         side,
-        yaw: roadAngle(z),
+        yaw,
         seed: hashInt(this.seed, region, Math.floor(z * 13)),
         worldKey: `tower:${Math.floor(z)}:${side}`,
       }];
