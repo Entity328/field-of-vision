@@ -171,6 +171,8 @@ let nextStabAt = 0;
 // The stab animation: a thrust that eases out over a few frames. 0 means idle,
 // 1 is the full lunge.
 let stabKick = 0;
+// When the last per-frame error was shown, so the overlay does not spam.
+let lastFrameErrorAt = 0;
 
 function setLoading(progress, label) {
   hud.setLoading(progress, label);
@@ -1390,14 +1392,15 @@ function updateIntroCamera() {
 
 function animate() {
   requestAnimationFrame(animate);
-  timer.update();
-  const dt = Math.min(timer.getDelta(), 0.05);
-  const time = timer.getElapsed();
+  try {
+    timer.update();
+    const dt = Math.min(timer.getDelta(), 0.05);
+    const time = timer.getElapsed();
 
-  if (!world || !environment || !player) {
-    renderer.render(scene, camera);
-    return;
-  }
+    if (!world || !environment || !player) {
+      renderer.render(scene, camera);
+      return;
+    }
 
   if (!qualitySettled && started) {
     frameTime += dt;
@@ -1487,6 +1490,21 @@ function animate() {
     }
   }
   renderer.render(scene, camera);
+  } catch (error) {
+    // Never let a frame error silently grey the screen: surface it so a stuck
+    // county is readable instead of a blank void. Throttled so it does not
+    // scream every frame of the same fault.
+    const now = performance.now();
+    if (now - (lastFrameErrorAt ?? 0) > 3000) {
+      lastFrameErrorAt = now;
+      const el = document.getElementById('frameError');
+      if (el) {
+        el.classList.remove('is-hidden');
+        el.textContent = String(error?.message ?? error);
+      }
+      console.error('[wheatfield] frame error', error);
+    }
+  }
 }
 
 boot()

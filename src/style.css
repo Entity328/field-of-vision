@@ -1489,6 +1489,28 @@ kbd {
   transform: translate(-50%, 0);
 }
 
+/* A per-frame error, surfaced instead of leaving the screen grey and frozen.
+   It sits over everything so a stuck county is readable rather than a void. */
+.frame-error {
+  position: fixed;
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+  z-index: 4000;
+  max-width: min(92vw, 680px);
+  padding: 8px 14px;
+  border: 1px solid #e66;
+  background: rgba(30, 8, 8, 0.88);
+  color: #ffd;
+  font-size: 12px;
+  line-height: 1.4;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+.frame-error.is-hidden {
+  display: none;
+}
+
 /* ------------------------------------------------------------- touch input
    Everything below only applies once <html> carries .is-touch, so the desktop
    layout is untouched. js/ui/touch.js adds the class and wires the controls. */
