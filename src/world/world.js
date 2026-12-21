@@ -1638,7 +1638,7 @@ export class World {
     const result = this.ladderScratch;
     result.length = 0;
     for (const chunk of this.roadChunks.values()) {
-      for (const ladder of chunk.ladders) {
+      for (const ladder of chunk.ladders ?? []) {
         if (Math.abs(ladder.x - position.x) < radius && Math.abs(ladder.z - position.z) < radius) {
           result.push(ladder);
         }
