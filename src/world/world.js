@@ -39,7 +39,7 @@ import { SIGN_CONFIG } from './phrases.js';
 import { buildVegetation, createVegetationAssets } from './vegetation.js';
 import { Landform, PORTAL_CAP, PORTAL_CUT_HALF, PORTAL_INNER, PORTAL_OUTER, setActiveLandform } from './landform.js';
 import { buildStructures } from './structures.js';
-import { buildWatchtower, TOWER_PLATFORM_Y } from './watchtowers.js';
+import { buildWatchtower, LADDER_CLIMB_SPEED, LADDER_LOCAL, TOWER_PLATFORM_Y } from './watchtowers.js';
 
 const tempWeights = { wheat: 0, desert: 0, snow: 0, plains: 0 };
 
@@ -95,6 +95,7 @@ export class World {
     this.pendingWorld = { vehicles: {}, stations: {} };
     this.avoidCache = new Map();
     this.colliderScratch = [];
+    this.ladderScratch = [];
     // The streaming scan only changes work when the walker enters a new 64 m
     // cell, so the last cell is remembered and identical frames are skipped.
     this.streamCenterX = null;
@@ -819,6 +820,7 @@ export class World {
     const colliders = [];
     const signs = [];
     const floors = [];
+    const ladders = [];
     const addCollider = (collider) => colliders.push(collider);
     const addFloor = (floor) => floors.push({ ...floor, reach: Math.hypot(floor.hx, floor.hz) + 1 });
 
@@ -942,12 +944,26 @@ export class World {
 
     // Watchtowers: a scattering of tall lookouts, one per region at most. The
     // platform is a walkable floor with a collider, so the walker can climb up
-    // and see farther (higher eye, longer view).
+    // and see farther (higher eye, longer view). Each leg is its own solid
+    // collider — a walker can pass between them under the deck, but not through
+    // a leg — and the ladder on the front face is climbable.
     for (const plan of this.getWatchtowerPlans(index)) {
       const towerGroup = buildWatchtower(plan, this.materials);
       group.add(towerGroup);
-      // Legs are solid: the walker cannot walk through the tower.
-      addCollider({ x: plan.x, z: plan.z, radius: 0.5 });
+      // The four legs are solid, so a walker cannot walk through the tower.
+      // They only block near the ground: somebody up on the platform walks past
+      // them, and the gap between legs stays a doorway into the shade.
+      const legCos = Math.cos(plan.yaw);
+      const legSin = Math.sin(plan.yaw);
+      for (const [lx, lz] of [[-1.6, -1.6], [1.6, -1.6], [-1.6, 1.6], [1.6, 1.6]]) {
+        addCollider({
+          x: plan.x + lx * legCos + lz * legSin,
+          z: plan.z + -lx * legSin + lz * legCos,
+          radius: 0.42,
+          minY: plan.y,
+          maxY: plan.y + 2.6,
+        });
+      }
       // The platform is a surface to stand on at tower height.
       addFloor({
         x: plan.x,
@@ -956,6 +972,30 @@ export class World {
         hz: 2.0,
         rotation: plan.yaw,
         y: plan.y + TOWER_PLATFORM_Y,
+      });
+      // The cabin on the deck is solid, so a walker up top walks around it.
+      addCollider({
+        type: 'box',
+        x: plan.x,
+        z: plan.z,
+        hx: 1.05,
+        hz: 1.05,
+        rotation: plan.yaw,
+        minY: plan.y + TOWER_PLATFORM_Y - 0.1,
+        maxY: plan.y + TOWER_PLATFORM_Y + 3.2,
+      });
+      // The ladder the walker climbs. The anchor is the foot of the ladder on
+      // the front face; `fx/fz` point from the anchor toward the tower, so the
+      // walker faces the tower while riding up.
+      const lx = plan.x + LADDER_LOCAL.x * legCos + LADDER_LOCAL.z * legSin;
+      const lz = plan.z + -LADDER_LOCAL.x * legSin + LADDER_LOCAL.z * legCos;
+      ladders.push({
+        x: lx,
+        z: lz,
+        bottom: plan.y,
+        top: plan.y + TOWER_PLATFORM_Y,
+        fx: -legSin,
+        fz: -legCos,
       });
     }
 
@@ -966,6 +1006,7 @@ export class World {
       colliders,
       signs,
       floors,
+      ladders,
       sites: this.getSites(index),
       vehicles,
       stations,
@@ -1580,6 +1621,19 @@ export class World {
           if (Math.abs(collider.x - position.x) < radius + collider.radius && Math.abs(collider.z - position.z) < radius + collider.radius) {
             result.push(collider);
           }
+        }
+      }
+    }
+    return result;
+  }
+
+  getLaddersNear(position, radius = 3) {
+    const result = this.ladderScratch;
+    result.length = 0;
+    for (const chunk of this.roadChunks.values()) {
+      for (const ladder of chunk.ladders) {
+        if (Math.abs(ladder.x - position.x) < radius && Math.abs(ladder.z - position.z) < radius) {
+          result.push(ladder);
         }
       }
     }

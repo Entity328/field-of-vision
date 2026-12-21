@@ -19,6 +19,15 @@ const LEGS = [
 /** How tall the tower is: the platform sits at this height. */
 export const TOWER_PLATFORM_Y = 13.5;
 
+/**
+ * Where the climbable ladder sits, in tower-local coords: centred on the front
+ * face, so the walker has a clear spot to grab hold of and ride to the top.
+ */
+export const LADDER_LOCAL = { x: 0, z: 1.55 };
+
+/** How fast the walker rides a ladder up, in metres per second. */
+export const LADDER_CLIMB_SPEED = 4.4;
+
 /** Builds the tower meshes; the caller places the group and registers colliders. */
 export function buildWatchtower(plan, materials) {
   const group = new Group();
@@ -64,11 +73,20 @@ export function buildWatchtower(plan, materials) {
   roof.castShadow = true;
   group.add(roof);
 
-  // A ladder up one leg, so the deck reads as reachable.
-  for (let rung = 0; rung < 8; rung += 1) {
-    const bar = new Mesh(new BoxGeometry(0.06, 0.02, 0.6), trim);
-    bar.position.set(-1.55, 1.0 + rung * 1.6, 1.55);
+  // A ladder up the front face, centred so there is a clear spot to climb. Two
+  // rails on either side of the rungs, rising from the ground to the platform.
+  const rungs = 11;
+  for (let rung = 0; rung < rungs; rung += 1) {
+    const y = 0.35 + (rung / (rungs - 1)) * (TOWER_PLATFORM_Y - 0.7);
+    const bar = new Mesh(new BoxGeometry(0.72, 0.03, 0.05), trim);
+    bar.position.set(LADDER_LOCAL.x, y, LADDER_LOCAL.z);
     group.add(bar);
+  }
+  for (const side of [-1, 1]) {
+    const rail = new Mesh(new BoxGeometry(0.06, TOWER_PLATFORM_Y, 0.08), wood);
+    rail.position.set(LADDER_LOCAL.x + side * 0.39, TOWER_PLATFORM_Y / 2, LADDER_LOCAL.z);
+    rail.castShadow = true;
+    group.add(rail);
   }
 
   return group;

@@ -11,6 +11,7 @@ import {
   WALK_SPEED,
 } from '../core/constants.js';
 import { CAR_BOX } from '../world/vehicles.js';
+import { LADDER_CLIMB_SPEED } from '../world/watchtowers.js';
 import { addItem, emptyInventory, ITEMS, removeItem, roomLeft, totalWeight } from './inventory.js';
 import { MAX_HEALTH } from './combat.js';
 
@@ -57,6 +58,9 @@ export class Player {
     // "virtual lock" instead: main.js only needs one boolean to know whether
     // the walk is live.
     this.touchMode = false;
+    // Ladder climbing: while set, the walker is glued to the ladder rail and
+    // rides it up. It is `null` while walking on the ground.
+    this.climbing = null;
     // Driving: null while walking. When set it holds the car's own state, so
     // the walking physics below never has to know a car exists.
     this.car = null;
@@ -584,75 +588,140 @@ export class Player {
       this.updateCar(dt);
       return;
     }
-    const sprinting = this.touchSprint || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    const speed = sprinting ? SPRINT_SPEED : WALK_SPEED;
-    const forwardInput =
-      (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
-      (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0) +
-      this.analog.y;
-    const rightInput =
-      (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
-      (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) +
-      this.analog.x;
 
-    FORWARD.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-    RIGHT.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-    MOVE.set(0, 0, 0).addScaledVector(FORWARD, forwardInput).addScaledVector(RIGHT, rightInput);
-    if (MOVE.lengthSq() > 1) MOVE.normalize();
-    const targetX = MOVE.x * speed;
-    const targetZ = MOVE.z * speed;
-    this.velocity.x = damp(this.velocity.x, targetX, this.onGround ? 11 : 4.5, dt);
-    this.velocity.z = damp(this.velocity.z, targetZ, this.onGround ? 11 : 4.5, dt);
-
-    if (this.onGround && (this.keys.has('Space') || this.jumpQueued)) {
-      this.velocity.y = 5.0;
-      this.onGround = false;
+    // Ladder climb: while engaged the walker is glued to the ladder rail and
+    // rides it up. Letting go (or reaching the top) drops them back to the
+    // ordinary walking physics, so gravity and the platform floor take over.
+    if (this.climbing) {
+      const L = this.climbing;
+      const backingOff =
+        this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.analog.y < -0.2;
+      const stillHolding =
+        this.keys.has('KeyW') || this.keys.has('ArrowUp') || this.analog.y > 0.2;
+      if (backingOff || !stillHolding) {
+        this.climbing = null;
+        this.velocity.set(0, 0, 0);
+      } else {
+        this.position.x = L.x;
+        this.position.z = L.z;
+        this.feetY += LADDER_CLIMB_SPEED * dt;
+        // Face the tower while on the ladder.
+        this.yaw = Math.atan2(-L.fx, -L.fz);
+        this.velocity.set(0, 0, 0);
+        if (this.feetY >= L.top - 0.05) {
+          this.feetY = L.top;
+          this.climbing = null;
+          this.onGround = true;
+        } else {
+          this.onGround = false;
+        }
+      }
+    } else if (this.onGround) {
+      // Not climbing: look for a ladder to grab. Approach the front face and
+      // hold forward — the walker snaps to the rail and starts to ride up.
+      const near = this.world.getLaddersNear(this.position, 2.4);
+      const fwd =
+        (this.keys.has('KeyW') || this.keys.has('ArrowUp') || this.analog.y > 0.2)
+        && !(this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.analog.y < -0.2);
+      if (fwd && near.length) {
+        // Player forward in world space.
+        const pfx = -Math.sin(this.yaw);
+        const pfz = -Math.cos(this.yaw);
+        for (const L of near) {
+          const dx = L.x - this.position.x;
+          const dz = L.z - this.position.z;
+          const dist = Math.hypot(dx, dz) || 1;
+          const facing = (dx / dist) * pfx + (dz / dist) * pfz;
+          if (dist < 2.4 && facing > 0.35 && this.feetY <= L.bottom + 0.8) {
+            this.climbing = L;
+            break;
+          }
+        }
+      }
     }
-    this.jumpQueued = false;
-    this.velocity.y -= 16.5 * dt;
 
-    // No bounds on either axis: the county is generated wherever the walker
-    // goes, so there is nothing to clamp against.
-    let nextX = this.position.x + this.velocity.x * dt;
-    let nextZ = this.position.z + this.velocity.z * dt;
+    // While climbing, horizontal movement and ground collision are handled by
+    // the climb block above; skip the whole walk integrator so the rail keeps
+    // the walker glued. `nextX/nextZ` are set below so the shared ground and
+    // eye code still runs.
+    let nextX;
+    let nextZ;
+    if (!this.climbing) {
+      const sprinting = this.touchSprint || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+      const speed = sprinting ? SPRINT_SPEED : WALK_SPEED;
+      const forwardInput =
+        (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
+        (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0) +
+        this.analog.y;
+      const rightInput =
+        (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
+        (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) +
+        this.analog.x;
 
-    // Circles are enough for posts, poles, silos and bridge piers; walls are
-    // rotated boxes, so a farmhouse can have a doorway instead of a fence of
-    // overlapping circles. Colliders can declare a vertical range, so a bridge
-    // pier never blocks the deck it is holding up.
-    const colliders = this.world.getCollidersNear({ x: nextX, z: nextZ }, 7);
-    for (const collider of colliders) {
-      if (collider.maxY !== undefined && this.feetY > collider.maxY) continue;
-      if (collider.minY !== undefined && this.feetY + 1.9 < collider.minY) continue;
-      if (collider.type === 'box') {
-        const cos = Math.cos(collider.rotation ?? 0);
-        const sin = Math.sin(collider.rotation ?? 0);
+      FORWARD.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+      RIGHT.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+      MOVE.set(0, 0, 0).addScaledVector(FORWARD, forwardInput).addScaledVector(RIGHT, rightInput);
+      if (MOVE.lengthSq() > 1) MOVE.normalize();
+      const targetX = MOVE.x * speed;
+      const targetZ = MOVE.z * speed;
+      this.velocity.x = damp(this.velocity.x, targetX, this.onGround ? 11 : 4.5, dt);
+      this.velocity.z = damp(this.velocity.z, targetZ, this.onGround ? 11 : 4.5, dt);
+
+      if (this.onGround && (this.keys.has('Space') || this.jumpQueued)) {
+        this.velocity.y = 5.0;
+        this.onGround = false;
+      }
+      this.jumpQueued = false;
+      this.velocity.y -= 16.5 * dt;
+
+      // No bounds on either axis: the county is generated wherever the walker
+      // goes, so there is nothing to clamp against.
+      let nextX = this.position.x + this.velocity.x * dt;
+      let nextZ = this.position.z + this.velocity.z * dt;
+
+      // Circles are enough for posts, poles, silos and bridge piers; walls are
+      // rotated boxes, so a farmhouse can have a doorway instead of a fence of
+      // overlapping circles. Colliders can declare a vertical range, so a bridge
+      // pier never blocks the deck it is holding up.
+      const colliders = this.world.getCollidersNear({ x: nextX, z: nextZ }, 7);
+      for (const collider of colliders) {
+        if (collider.maxY !== undefined && this.feetY > collider.maxY) continue;
+        if (collider.minY !== undefined && this.feetY + 1.9 < collider.minY) continue;
+        if (collider.type === 'box') {
+          const cos = Math.cos(collider.rotation ?? 0);
+          const sin = Math.sin(collider.rotation ?? 0);
+          const dx = nextX - collider.x;
+          const dz = nextZ - collider.z;
+          let lx = dx * cos - dz * sin;
+          let lz = dx * sin + dz * cos;
+          const ex = collider.hx + PLAYER_RADIUS;
+          const ez = collider.hz + PLAYER_RADIUS;
+          if (Math.abs(lx) < ex && Math.abs(lz) < ez) {
+            const pushX = ex - Math.abs(lx);
+            const pushZ = ez - Math.abs(lz);
+            if (pushX < pushZ) lx += (lx >= 0 ? 1 : -1) * pushX;
+            else lz += (lz >= 0 ? 1 : -1) * pushZ;
+            nextX = collider.x + lx * cos + lz * sin;
+            nextZ = collider.z - lx * sin + lz * cos;
+          }
+          continue;
+        }
         const dx = nextX - collider.x;
         const dz = nextZ - collider.z;
-        let lx = dx * cos - dz * sin;
-        let lz = dx * sin + dz * cos;
-        const ex = collider.hx + PLAYER_RADIUS;
-        const ez = collider.hz + PLAYER_RADIUS;
-        if (Math.abs(lx) < ex && Math.abs(lz) < ez) {
-          const pushX = ex - Math.abs(lx);
-          const pushZ = ez - Math.abs(lz);
-          if (pushX < pushZ) lx += (lx >= 0 ? 1 : -1) * pushX;
-          else lz += (lz >= 0 ? 1 : -1) * pushZ;
-          nextX = collider.x + lx * cos + lz * sin;
-          nextZ = collider.z - lx * sin + lz * cos;
+        const minimum = collider.radius + PLAYER_RADIUS;
+        const squared = dx * dx + dz * dz;
+        if (squared < minimum * minimum && squared > 1e-8) {
+          // One square root per actual overlap, not one per collider tested.
+          const distance = Math.sqrt(squared);
+          nextX = collider.x + (dx / distance) * minimum;
+          nextZ = collider.z + (dz / distance) * minimum;
         }
-        continue;
       }
-      const dx = nextX - collider.x;
-      const dz = nextZ - collider.z;
-      const minimum = collider.radius + PLAYER_RADIUS;
-      const squared = dx * dx + dz * dz;
-      if (squared < minimum * minimum && squared > 1e-8) {
-        // One square root per actual overlap, not one per collider tested.
-        const distance = Math.sqrt(squared);
-        nextX = collider.x + (dx / distance) * minimum;
-        nextZ = collider.z + (dz / distance) * minimum;
-      }
+    } else {
+      // Climbing: the climb block already set the position; keep it fixed and
+      // only let gravity and the shared ground/eye code below act.
+      nextX = this.position.x;
+      nextZ = this.position.z;
     }
 
     const travelled = Math.hypot(nextX - this.position.x, nextZ - this.position.z);
