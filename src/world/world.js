@@ -2,6 +2,7 @@ import { Group } from 'three';
 import {
   CHUNK_LENGTH,
   CHUNK_RADIUS,
+  REGION_LENGTH,
   ROAD_HALF,
   ROAD_SHOULDER,
   TILE_RADIUS,
