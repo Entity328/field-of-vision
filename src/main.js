@@ -88,6 +88,27 @@ renderer.toneMappingExposure = 1.06;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = LOW_END ? PCFShadowMap : PCFSoftShadowMap;
 
+// Diagnostic handshake for the /api/debug page: report what WebGL the renderer
+// actually got, so a blank scene without a JS error points at the GPU instead of
+// a blind spot in our own code. Only sent when the debug page asked for it.
+try {
+  if (params.get('debug') === '1' && window.parent !== window) {
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    let gpu = null;
+    try {
+      const info = gl?.getExtension('WEBGL_debug_renderer_info');
+      if (info && gl) gpu = String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
+    } catch { /* gpu stays null */ }
+    window.parent.postMessage({
+      __wheatfieldDebug: true,
+      webgl: gl ? (gl.isContextLost() ? 'lost' : 'ok') : 'none',
+      gpu,
+      lowEnd: LOW_END,
+      bundle: import.meta.env.DEV ? 'dev' : 'dist',
+    }, location.origin);
+  }
+} catch { /* not in an iframe; nothing to report to */ }
+
 // iOS reclaims WebGL contexts when the browser is put away for a while. There
 // is no clean way back, so say so plainly instead of showing a frozen field.
 canvas.addEventListener('webglcontextlost', (event) => {

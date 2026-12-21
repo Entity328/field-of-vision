@@ -406,6 +406,13 @@ function debugPage({
     frame.onload = () => { log('iframe 已加载，抓取中…', 'ok'); capture(frame.contentWindow); };
     frame.src = location.origin + '/?touch=1&debug=1';
   }
+  // The game itself reports WebGL status back when asked (?debug=1), so a blank
+  // scene without a JS error points at the GPU rather than a code blind spot.
+  window.addEventListener('message', (event) => {
+    if (event.source !== frame.contentWindow || !event.data || !event.data.__wheatfieldDebug) return;
+    const d = event.data;
+    log('WebGL: ' + d.webgl + (d.gpu ? ' · ' + d.gpu : '') + ' · lowEnd=' + d.lowEnd + ' · ' + d.bundle, d.webgl === 'ok' ? 'ok' : 'err');
+  });
   document.getElementById('loadBtn').addEventListener('click', () => { logEl.textContent = ''; loadGame(); });
   document.getElementById('clearBtn').addEventListener('click', () => { logEl.textContent = ''; });
   loadGame();
