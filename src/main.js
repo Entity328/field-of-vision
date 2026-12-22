@@ -53,7 +53,15 @@ function detectLowEnd() {
     gl.getExtension('WEBGL_lose_context')?.loseContext();
     // Apple silicon on an iPad is not a UHD 620: an M-series iPad gets the full
     // build, and only the genuinely small machines fall through to low.
-    if (/Apple GPU|Apple M\d/i.test(name)) return (navigator.hardwareConcurrency ?? 8) <= 4;
+    if (/Apple GPU|Apple M\d/i.test(name)) {
+      // On Safari, WEBGL_debug_renderer_info only ever says "Apple GPU" — it does
+      // not reveal the specific model, so "more than four cores" is a guess, not
+      // a measurement. The full build's antialias + soft shadows + 2048 shadow
+      // map is exactly what Apple WebGL tends to render intermittently (a field
+      // that pops in and out, or a grey void). Default Apple to the lighter path
+      // for reliability; ?quality=high opts a known-fast Mac back in.
+      return true;
+    }
     if (/UHD|HD Graphics|Iris|Mali|Adreno|PowerVR|Intel/i.test(name)) return true;
   } catch {
     // If the probe fails, assume a modest machine rather than a fast one.
