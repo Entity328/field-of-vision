@@ -94,15 +94,9 @@ export function buildRoadsideFurniture({
     const here = polePositions.get(index);
     if (!here) continue;
     const zNext = (index + 1) * POLE_SPACING + 17;
-    // A pole is skipped over a bridge or a bore — or left out entirely in wheat
-    // country — so `polePositions` has no entry for it. If the next pole in the
-    // grid was skipped, there is nothing to string this span to: the wire used
-    // to be drawn anyway and hung half-floating off the last real pole at the
-    // edge of the wheat field.
-    const next = polePositions.get(index + 1);
-    if (!next) continue;
-    // Only string a span when the whole run is clear of structures too (a pole
-    // can stand on either side of a bridge, with the bridge in between).
+    // A pole is skipped over a bridge or a bore, but the wire used to be drawn
+    // anyway and hung in the air above the mountain. Only string a span when
+    // the whole run is clear of structures.
     let blocked = false;
     for (let z = here.at.z; z <= zNext; z += 4) {
       if (isStructure(z)) {
@@ -111,15 +105,16 @@ export function buildRoadsideFurniture({
       }
     }
     if (blocked) continue;
-    const nextAt = next.at;
+    const nextAt = roadSidePoint(zNext, 1, POLE_OFFSET);
+    const next = { at: nextAt, y: heightAt(nextAt.x, nextAt.z) };
     for (const lateral of [-1.3, 1.3]) {
       const normalHere = roadNormal(here.at.z);
       const normalNext = roadNormal(next.at.z);
       const points = [];
       for (let s = 0; s <= 10; s += 1) {
         const t = s / 10;
-        const x = MathUtils.lerp(here.at.x + normalHere.x * lateral, nextAt.x + normalNext.x * lateral, t);
-        const z = MathUtils.lerp(here.at.z + normalHere.z * lateral, nextAt.z + normalNext.z * lateral, t);
+        const x = MathUtils.lerp(here.at.x + normalHere.x * lateral, next.at.x + normalNext.x * lateral, t);
+        const z = MathUtils.lerp(here.at.z + normalHere.z * lateral, next.at.z + normalNext.z * lateral, t);
         const top = MathUtils.lerp(here.y + 8.05, next.y + 8.05, t);
         const sag = Math.sin(Math.PI * t) * 0.85;
         points.push(new Vector3(x, top - sag, z));
@@ -132,8 +127,8 @@ export function buildRoadsideFurniture({
     const points = [];
     for (let s = 0; s <= 8; s += 1) {
       const t = s / 8;
-      const x = MathUtils.lerp(here.at.x, nextAt.x, t);
-      const z = MathUtils.lerp(here.at.z, nextAt.z, t);
+      const x = MathUtils.lerp(here.at.x, next.at.x, t);
+      const z = MathUtils.lerp(here.at.z, next.at.z, t);
       const top = MathUtils.lerp(here.y + 6.42, next.y + 6.42, t);
       points.push(new Vector3(x, top - Math.sin(Math.PI * t) * 0.55, z));
     }

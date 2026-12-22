@@ -88,27 +88,6 @@ renderer.toneMappingExposure = 1.06;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = LOW_END ? PCFShadowMap : PCFSoftShadowMap;
 
-// Diagnostic handshake for the /api/debug page: report what WebGL the renderer
-// actually got, so a blank scene without a JS error points at the GPU instead of
-// a blind spot in our own code. Only sent when the debug page asked for it.
-try {
-  if (params.get('debug') === '1' && window.parent !== window) {
-    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-    let gpu = null;
-    try {
-      const info = gl?.getExtension('WEBGL_debug_renderer_info');
-      if (info && gl) gpu = String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
-    } catch { /* gpu stays null */ }
-    window.parent.postMessage({
-      __wheatfieldDebug: true,
-      webgl: gl ? (gl.isContextLost() ? 'lost' : 'ok') : 'none',
-      gpu,
-      lowEnd: LOW_END,
-      bundle: import.meta.env.DEV ? 'dev' : 'dist',
-    }, location.origin);
-  }
-} catch { /* not in an iframe; nothing to report to */ }
-
 // iOS reclaims WebGL contexts when the browser is put away for a while. There
 // is no clean way back, so say so plainly instead of showing a frozen field.
 canvas.addEventListener('webglcontextlost', (event) => {
@@ -192,8 +171,6 @@ let nextStabAt = 0;
 // The stab animation: a thrust that eases out over a few frames. 0 means idle,
 // 1 is the full lunge.
 let stabKick = 0;
-// When the last per-frame error was shown, so the overlay does not spam.
-let lastFrameErrorAt = 0;
 
 function setLoading(progress, label) {
   hud.setLoading(progress, label);
@@ -1413,15 +1390,14 @@ function updateIntroCamera() {
 
 function animate() {
   requestAnimationFrame(animate);
-  try {
-    timer.update();
-    const dt = Math.min(timer.getDelta(), 0.05);
-    const time = timer.getElapsed();
+  timer.update();
+  const dt = Math.min(timer.getDelta(), 0.05);
+  const time = timer.getElapsed();
 
-    if (!world || !environment || !player) {
-      renderer.render(scene, camera);
-      return;
-    }
+  if (!world || !environment || !player) {
+    renderer.render(scene, camera);
+    return;
+  }
 
   if (!qualitySettled && started) {
     frameTime += dt;
@@ -1511,21 +1487,6 @@ function animate() {
     }
   }
   renderer.render(scene, camera);
-  } catch (error) {
-    // Never let a frame error silently grey the screen: surface it so a stuck
-    // county is readable instead of a blank void. Throttled so it does not
-    // scream every frame of the same fault.
-    const now = performance.now();
-    if (now - (lastFrameErrorAt ?? 0) > 3000) {
-      lastFrameErrorAt = now;
-      const el = document.getElementById('frameError');
-      if (el) {
-        el.classList.remove('is-hidden');
-        el.textContent = String(error?.message ?? error);
-      }
-      console.error('[wheatfield] frame error', error);
-    }
-  }
 }
 
 boot()
@@ -1736,26 +1697,3 @@ boot()
     const bar = document.getElementById('loaderProgress');
     if (bar) bar.style.background = '#b4553a';
   });
-
-// Any error the per-frame try/catch does not reach — an uncaught throw, a
-// rejected promise, a stray listener — is surfaced the same way instead of
-// leaving a grey, frozen screen. Throttled so one fault does not scream.
-let lastGlobalErrorAt = 0;
-function surfaceError(text) {
-  const now = performance.now();
-  if (now - lastGlobalErrorAt < 3000) return;
-  lastGlobalErrorAt = now;
-  const el = document.getElementById('frameError');
-  if (el) {
-    el.classList.remove('is-hidden');
-    el.textContent = text;
-  }
-  console.error(text);
-}
-window.addEventListener('error', (event) => {
-  if (event?.message) surfaceError(`页面错误：${event.message}`);
-});
-window.addEventListener('unhandledrejection', (event) => {
-  const reason = event?.reason;
-  surfaceError(`未处理的 Promise：${reason?.message ?? String(reason)}`);
-});
