@@ -88,6 +88,27 @@ renderer.toneMappingExposure = 1.06;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = LOW_END ? PCFShadowMap : PCFSoftShadowMap;
 
+// A tiny, URL-gated diagnostic strip: with ?debug=1 the game paints its WebGL
+// state and GPU name onto the corner of the screen. A blank, grey scene with no
+// JS error is usually the GPU, and this is the fastest way to see it on the
+// actual device instead of guessing from here.
+if (params.get('debug') === '1') {
+  try {
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    let gpu = '?';
+    try {
+      const info = gl && gl.getExtension('WEBGL_debug_renderer_info');
+      if (info && gl) gpu = String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
+    } catch { /* gpu stays '?' */ }
+    const strip = document.createElement('div');
+    strip.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:99999;background:#000c;color:#9f6;padding:6px 10px;font:11px/1.4 monospace;border:1px solid #363;border-radius:6px;white-space:pre-wrap;';
+    strip.textContent = `webgl: ${gl ? (gl.isContextLost() ? 'LOST' : 'OK') : 'NONE'}\ngpu: ${gpu}\nlowEnd: ${LOW_END}`;
+    document.body.appendChild(strip);
+    // Also surface any frame error right on the strip.
+    window.addEventListener('error', (e) => { strip.textContent += `\nerror: ${e.message}`; });
+  } catch { /* diagnostics are optional */ }
+}
+
 // iOS reclaims WebGL contexts when the browser is put away for a while. There
 // is no clean way back, so say so plainly instead of showing a frozen field.
 canvas.addEventListener('webglcontextlost', (event) => {
