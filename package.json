@@ -1,0 +1,30 @@
+{
+  "name": "wheatfield-online",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && node scripts/precompress.mjs",
+    "build:plain": "vite build",
+    "preview": "vite preview",
+    "shot": "node scripts/shot.mjs",
+    "start": "node server/index.mjs",
+    "serve": "npm run build && node server/index.mjs",
+    "tlstest": "node scripts/tlstest.mjs",
+    "mkcert": "node scripts/mkcert.mjs",
+    "resumetest": "node scripts/resumetest.mjs",
+    "iptest": "node scripts/iptest.mjs",
+    "proxytest": "node scripts/proxytest.mjs",
+    "push": "node scripts/push-github.mjs",
+    "push:dry": "node scripts/push-github.mjs --dry-run"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1",
+    "subset-font": "^2.10.0",
+    "vite": "^8.3.6"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  }
+}

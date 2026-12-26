@@ -1,0 +1,27 @@
+# Dependencies are installed with `npm install`; they are never part of the
+# source. This one line keeps ~77 MB out of every commit.
+node_modules/
+
+# Build output. `npm run build` regenerates dist/ (including the .br/.gz
+# precompressed siblings), so committing it only produces noisy diffs.
+dist/
+
+# Runtime data: the accounts database and its WAL/SHM siblings. This holds real
+# account names and password digests, and it changes on every login — it must
+# never leave the machine, and a public repository is the worst place for it.
+server/data/
+*.db
+*.db-wal
+*.db-shm
+
+# TLS material. A private key that has ever been pushed is compromised forever,
+# even if the file is deleted afterwards.
+server/certs/
+*.pem
+*.key
+
+# Local environment and editor litter.
+.env
+.env.*
+*.log
+.DS_Store
